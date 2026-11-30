@@ -33,7 +33,7 @@ internal data class ReadinessSignal(val text: String, val at: ComparableTimeMark
  * has been for [SETTLE]. kotlin-lsp answers `initialize` before importing, and `workspace/symbol` is silently
  * empty until it is ready.
  *
- * The settle period closes the gaps between progress runs (#37, pinned by `ReimportContractTest` on 271.2085.0).
+ * The settle period closes the gaps between progress runs (#37, pinned by `ReimportContractTest` on 271.2085.0 and 271.3588.0).
  * kotlin-lsp watches the build files itself and re-imports when one changes, without a
  * `workspace/didChangeWatchedFiles` from us. During a re-import it reports no import phase but [FINISHED], so open
  * progress is the only sign it is busy, and that progress has gaps: ~0.5 s of nothing between the short Indexing run

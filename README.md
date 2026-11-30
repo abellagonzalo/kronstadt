@@ -63,7 +63,7 @@ The contract tests import and index the fixture project in `lsp/src/test/fixture
 ## Use with Claude Code
 
 You need [kotlin-lsp](https://github.com/Kotlin/kotlin-lsp) installed; Kronstadt never bundles it. Kronstadt is
-tested against kotlin-lsp 271.2085.0 and warns on stderr when the server reports another version.
+tested against kotlin-lsp 271.3588.0 and warns on stderr when the server reports another version.
 
 ```sh
 claude mcp add kronstadt -- /path/to/kronstadt/server/build/install/kronstadt/bin/kronstadt

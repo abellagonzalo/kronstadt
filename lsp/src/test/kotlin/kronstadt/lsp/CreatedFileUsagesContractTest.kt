@@ -33,7 +33,7 @@ import kotlin.test.assertIs
  * the session it was written back. Then, in the same project, it asks for the Usages of an existing property and
  * renames it. Uses its own copy of the fixture, and so its own kotlin-lsp, because it renames fixture properties.
  *
- * Outcome (kotlin-lsp 271.2085.0): yes, in an existing package and in a new package directory, with no
+ * Outcome (kotlin-lsp 271.2085.0 and 271.3588.0): yes, in an existing package and in a new package directory, with no
  * `workspace/didChangeWatchedFiles`. It holds even when the written-back document isn't retained but closed at the end
  * of the Edit: the `didOpen` and `didSave` kotlin-lsp got are enough, unlike the file
  * #92 reports as only written to disk.

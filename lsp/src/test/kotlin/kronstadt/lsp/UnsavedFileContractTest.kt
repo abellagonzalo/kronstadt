@@ -26,7 +26,7 @@ import kotlin.test.assertIs
  * Seam 2, the spike for kt_edit's `create` (#70): can kotlin-lsp analyse a document that `didOpen` gives it but that
  * isn't on disk (yet), in a main source set and in a test one?
  *
- * Outcome (kotlin-lsp 271.2085.0): yes, in both. Such a document gets its `documentSymbols`, its own diagnostics (a
+ * Outcome (kotlin-lsp 271.2085.0 and 271.3588.0): yes, in both. Such a document gets its `documentSymbols`, its own diagnostics (a
  * deliberate type error is reported), and while it is open another open document that uses its class resolves it,
  * adding no errors; without it open, the same use is an unresolved reference. Nothing is written to disk. So the
  * Shadow Workspace can hold a created file like any other, without a placeholder on disk.

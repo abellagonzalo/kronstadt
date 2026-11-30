@@ -248,7 +248,7 @@ class ReadSymbolTest {
         assertEquals(ReadSymbolResult.Found("constructor()", "src/A.kt", SymbolSpan(1, 1, "    constructor() : this(0)")), result)
     }
 
-    // Special forms (ADR 0002), with trees shaped as kotlin-lsp 271.2085.0 reports them (see the contract test).
+    // Special forms (ADR 0002), with trees shaped as kotlin-lsp 271.3588.0 reports them (see the contract test).
 
     private val extensions = """
         |class Formatter {
