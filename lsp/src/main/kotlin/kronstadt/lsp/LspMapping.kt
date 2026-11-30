@@ -170,7 +170,7 @@ internal object LspMapping {
     }
 
     /**
-     * The most results kotlin-lsp 271.2085.0 returns for `workspace/symbol`, however many symbols match, dependencies'
+     * The most results kotlin-lsp 271.3588.0 returns for `workspace/symbol`, however many symbols match, dependencies'
      * included; it sends no sign that it left any out (pinned by `WorkspaceSymbolCapContractTest`).
      */
     const val WORKSPACE_SYMBOL_CAP = 200
@@ -316,7 +316,8 @@ internal object LspMapping {
 
     /**
      * [document] with the [edits] a command sent for [uri] applied, in order; null if one also changes another file, or
-     * isn't plain text edits; no edit means nothing to drop. kotlin-lsp 271.2085.0 sends organize-imports as one `changes` entry for the file.
+     * isn't plain text edits; no edit means nothing to drop. kotlin-lsp 271.3588.0 sends organize-imports as one `documentChanges` entry for the
+     * file, a versioned text document edit, next to an empty `changes`.
      */
     fun organized(document: TextDocument, uri: String, edits: List<WorkspaceEdit>): TextDocument? {
         val file = localPath(uri)

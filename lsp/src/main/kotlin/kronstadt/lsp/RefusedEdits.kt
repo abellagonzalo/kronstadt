@@ -10,7 +10,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 /**
  * The client's answer to `workspace/applyEdit`: every edit the language server asks to apply is refused, because the
  * Shadow Workspace and Write-back make every change (ADR 0003). One asked for [during] a request is handed to its
- * caller: kotlin-lsp 271.2085.0 answers its organize-imports command that way.
+ * caller: kotlin-lsp 271.3588.0 answers its organize-imports command that way, and then, since the edit was refused,
+ * answers the command itself with an error (see `LspCodeIntelligence.Session.organizeImports`).
  */
 internal class RefusedEdits {
     private val collecting = Mutex()

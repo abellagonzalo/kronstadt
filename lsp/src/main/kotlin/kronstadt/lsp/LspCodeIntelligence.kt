@@ -202,8 +202,10 @@ public class LspCodeIntelligence private constructor(
 
         /**
          * Runs kotlin-lsp's organize-imports command on [document] and applies the edit it sends back, which [refusedEdits]
-         * refused, to a copy: kotlin-lsp 271.2085.0 reports no unused import as a diagnostic, and its "Organize imports" code
-         * action carries no edit, only this command, which sends the edit before it answers. An error answer is no answer.
+         * refused, to a copy: kotlin-lsp 271.3588.0 reports no unused import as a diagnostic, and its "Organize imports" code
+         * action carries no edit, only this command, which sends the edit before it answers. Since the edit was refused, it
+         * may answer with error [EDIT_NOT_APPLIED], which is its answer here. Any other error answer is no answer, e.g.
+         * -32801 (`ContentModified`) for an edit made for another version of the document.
          */
         suspend fun organizeImports(file: Path, document: TextDocument): TextDocument? {
             val uri = LspMapping.uri(file)
@@ -211,7 +213,17 @@ public class LspCodeIntelligence private constructor(
             // Any failure, not only an error answer, is no answer, so every import stays undecided (ADR 0004).
             val edits = try {
                 answerFor(file, document, "imports were organized") {
-                    refusedEdits.during { request { server.workspaceService.executeCommand(params) } }.second
+                    val (answered, edits) = refusedEdits.during {
+                        try {
+                            request { server.workspaceService.executeCommand(params) }
+                            true
+                        } catch (e: ResponseErrorException) {
+                            if (e.responseError.code != EDIT_NOT_APPLIED) throw e
+                            false
+                        }
+                    }
+                    check(answered || edits.isNotEmpty()) { "kotlin-lsp answered that an edit wasn't applied, but sent none" }
+                    edits
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -243,7 +255,7 @@ public class LspCodeIntelligence private constructor(
         }
 
         /**
-         * Sends `didSave` and retains the document: kotlin-lsp 271.2085.0 doesn't reread a file on `didSave`/`didClose`,
+         * Sends `didSave` and retains the document: kotlin-lsp 271.3588.0 doesn't reread a file on `didSave`/`didClose`,
          * so closing it would leave `workspace/symbol` on the old text until its file watcher catches up (ADR 0003).
          * Open, the written text is what the index answers from. It stays open while sessions read that same text from
          * disk; the first session that reads other text (an outside change) syncs it, and closes it when it ends,
@@ -272,7 +284,7 @@ public class LspCodeIntelligence private constructor(
         }
 
         /**
-         * kotlin-lsp 271.2085.0 points into a library's sources jar when Gradle has one (`jar:` URIs), and at class files
+         * kotlin-lsp 271.3588.0 points into a library's sources jar when Gradle has one (`jar:` URIs), and at class files
          * otherwise, including the JDK's (`jrt:` URIs). With some JDKs (e.g. Temurin 25) it points into the JDK's `src.zip`
          * instead (`jar:` URIs too). A sources-jar or `src.zip` entry is read here, with its document symbols: kotlin-lsp
          * answers `documentSymbol` for a jar URI without it being opened. Other URIs are dropped.
@@ -297,7 +309,7 @@ public class LspCodeIntelligence private constructor(
             }
         }
 
-        /** kotlin-lsp 271.2085.0 refuses with an error response, e.g. "This element cannot be renamed", rather than null. */
+        /** kotlin-lsp 271.3588.0 refuses with an error response, e.g. "This element cannot be renamed", rather than null. */
         override suspend fun prepareRename(file: Path, document: TextDocument, position: Position): RenamePreparation {
             val uri = LspMapping.uri(file)
             sync(uri, document)
@@ -310,7 +322,7 @@ public class LspCodeIntelligence private constructor(
         }
 
         /**
-         * kotlin-lsp 271.2085.0 answers with `documentChanges`: one minimal text edit per reference, in files it never opened
+         * kotlin-lsp 271.3588.0 answers with `documentChanges`: one minimal text edit per reference, in files it never opened
          * too, and a file rename after the edits when a class is named like its file; it refuses with an error response.
          */
         override suspend fun rename(file: Path, document: TextDocument, position: Position, newName: String): Rename {
@@ -502,6 +514,12 @@ public class LspCodeIntelligence private constructor(
         /** kotlin-lsp's command behind its "Organize imports" code action; it takes the file's URI. */
         private const val ORGANIZE_IMPORTS = "kotlin.organize.imports"
 
+        /**
+         * LSP's `RequestFailed`: kotlin-lsp's error answer to a command whose edit, made for the document's current version,
+         * the client didn't apply.
+         */
+        private const val EDIT_NOT_APPLIED = -32803
+
         /** How often [Session.answerFor] asks before giving up on a file other sessions keep changing. */
         private const val MAX_ASKS = 3
 
@@ -559,12 +577,16 @@ public class LspCodeIntelligence private constructor(
             return LspCodeIntelligence(process, server, requestTimeout, workspaceSymbolTimeout, readiness, serverVersion, refusedEdits)
         }
 
-        /** An adapter over an already initialized [server] running as [process]; for tests with a stubbed server. */
+        /**
+         * An adapter over an already initialized [server] running as [process]; for tests with a stubbed server, which
+         * refuses the edits it asks to apply through [refusedEdits], as the client would.
+         */
         internal fun connected(
             process: Process,
             server: LanguageServer,
             requestTimeout: Duration,
             workspaceSymbolTimeout: Duration = WORKSPACE_SYMBOL_TIMEOUT,
+            refusedEdits: RefusedEdits = RefusedEdits(),
         ): LspCodeIntelligence = LspCodeIntelligence(
             process,
             server,
@@ -572,7 +594,7 @@ public class LspCodeIntelligence private constructor(
             workspaceSymbolTimeout,
             ReadinessTracker(),
             serverVersion = null,
-            RefusedEdits(),
+            refusedEdits,
         )
 
         /**

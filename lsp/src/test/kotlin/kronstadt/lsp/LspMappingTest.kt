@@ -164,7 +164,7 @@ class LspMappingTest {
         assertEquals(SymbolSearch.Completeness.INCOMPLETE, LspMapping.workspaceSymbolCompleteness(page("get", padding = cap - 2).let { Either.forRight(it.right + WorkspaceSymbol("Get", LspSymbolKind.Class, it.right.first().location)) }, "get"))
     }
 
-    // Definition URIs as kotlin-lsp 271.2085.0 returns them (see the contract test).
+    // Definition URIs as kotlin-lsp 271.3588.0 returns them (see the contract test).
 
     @Test
     fun `a definition in a local file is local`() {

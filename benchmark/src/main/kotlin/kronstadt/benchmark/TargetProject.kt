@@ -12,7 +12,7 @@ import kotlin.io.path.exists
 
 /**
  * The project the Benchmark Tasks are written for, at a pinned release. kotlinpoet: a public, multi-module Gradle
- * project that kotlin-lsp 271.2085.0 imports cleanly. (JetBrains Exposed was the first choice, but its Gradle 8.14
+ * project that kotlin-lsp 271.3588.0 imports cleanly. (JetBrains Exposed was the first choice, but its Gradle 8.14
  * doesn't run on JDK 25, so kotlin-lsp can't import it.)
  */
 internal data class TargetProject(val repository: String, val tag: String, val commit: String, val warmQuery: String) {

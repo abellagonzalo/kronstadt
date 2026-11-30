@@ -110,7 +110,7 @@ fun EditResult.lookupFailure(): LookupFailure =
  * Ready unless [notReadyPhase] is given; then it stays in that phase until [becomeReady].
  * Every file has [documentSymbols], unless [symbolsByText] gives its exact text, or [symbolsByFile] the file, its own.
  * Workspace search returns [workspaceSymbols] whatever the query, unless an [index] is given: then it returns the
- * index entries whose name contains the query, ignoring case: kotlin-lsp 271.2085.0 matches substrings, not typos.
+ * index entries whose name contains the query, ignoring case: kotlin-lsp 271.3588.0 matches substrings, not typos.
  * With a [searchCap], a search returns at most that many results, exact names first, possibly incomplete once it does.
  * Diagnostics are [diagnosticsByText] for the exact text, else none; each pull takes [diagnosticsDelay] and first runs
  * [beforeDiagnostics]; a pull of a text in [failingDiagnostics] fails. References are [references], and definitions [definitions], for the file and the exact position
