@@ -160,6 +160,9 @@ class FakeCodeIntelligence(
     /** Every file whose diagnostics were pulled, in order. */
     val diagnosed = mutableListOf<Path>()
 
+    /** Every diagnostics pull, in order: the file and the text of every open document when it was pulled. */
+    val diagnosedWith = mutableListOf<Pair<Path, Map<Path, String>>>()
+
     /** Every file a references request was made in, in order. */
     val referenced = mutableListOf<Path>()
     val searched = mutableListOf<String>()
@@ -254,6 +257,7 @@ class FakeCodeIntelligence(
         override suspend fun diagnostics(file: Path, document: TextDocument): List<Diagnostic> {
             sync(file, document)
             diagnosed.add(file)
+            diagnosedWith.add(file to open.mapValues { it.value.text })
             beforeDiagnostics()
             delay(diagnosticsDelay)
             check(document.text !in failingDiagnostics) { "diagnostics failed" }
