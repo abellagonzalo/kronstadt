@@ -122,6 +122,8 @@ class CollateralErrorsTest {
 
         assertEquals(CollateralErrors(), assertIs<EditResult.Written>(result).collateral)
         assertEquals(listOf(answerString), intelligence.diagnosedWith.filter { it.first == root.resolve(b) }.map { it.second[root.resolve(a)] })
+        // Nor is A switched back to its base text once B's diagnostics are in.
+        assertEquals(answerString, intelligence.analysed.last { it.first == root.resolve(a) }.second.text)
     }
 
     @Test

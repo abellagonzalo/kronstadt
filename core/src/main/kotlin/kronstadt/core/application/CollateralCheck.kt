@@ -28,8 +28,8 @@ internal data class ChangedFile(val file: Path, val base: TextDocument, val curr
  * sealed type that existed before it, is checked: the files that used such a Symbol or sealed type before the Edit, other
  * than the changed ones, each once and at most [CollateralErrors.MAX_FILES] in all, get their diagnostics pulled once
  * every changed file is at its current text. Only errors the Edit added are reported, so only the files with an error
- * then get their diagnostics pulled again, with every changed file back at its base text, and the errors the Edit added
- * are reported, as Validation finds them (#223). The check has its own [timeout], and neither running out of it nor
+ * then get their diagnostics pulled again, with every changed file back at its base text, to tell those errors apart as
+ * Validation does (#223). The check has its own [timeout], and neither running out of it nor
  * failing fails the Edit.
  *
  * A header is what the language server shows of a Symbol: its kind, receiver, parameters and type. A new subtype is a
@@ -77,12 +77,12 @@ internal class CollateralCheck(
         val after = checked.map { (file, document) -> Validation.withoutSpurious(file, session.diagnostics(file, document)) }
         // Only new errors are reported, so a file without one now needs no base diagnostics. Write-back re-syncs every
         // file it writes, so leaving the changed files at their base text is fine.
-        val broken = checked.indices.filter { i -> after[i].any { it.severity == Severity.ERROR } }
-        if (broken.isNotEmpty()) changed.forEach { session.documentSymbols(it.file, it.base) }
-        val errors = broken.flatMap { i ->
-            val (file, document) = checked[i]
+        val withErrorsNow = checked.zip(after).filter { (_, now) -> now.any { it.severity == Severity.ERROR } }
+        if (withErrorsNow.isNotEmpty()) changed.forEach { session.documentSymbols(it.file, it.base) }
+        val errors = withErrorsNow.flatMap { (checkedFile, now) ->
+            val (file, document) = checkedFile
             val before = Validation.withoutSpurious(file, session.diagnostics(file, document))
-            val introduced = Validation.introduced(before, after[i], Severity.ERROR, editedLines = emptyList())
+            val introduced = Validation.introduced(before, now, Severity.ERROR, editedLines = emptyList())
             if (introduced.isEmpty()) return@flatMap emptyList()
             val analysed = analysed(file, document)
             introduced.map { problem(analysed, it) }
