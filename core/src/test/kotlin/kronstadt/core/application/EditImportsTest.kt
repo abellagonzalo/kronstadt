@@ -16,10 +16,10 @@ class EditImportsTest {
     private val root = Path.of("/project")
     private val path = "src/A.kt"
 
-    private fun function(name: String, line: Int) = CodeSymbol(
+    private fun function(name: String, line: Int, end: Int = 20) = CodeSymbol(
         name,
         SymbolKind.FUNCTION,
-        TextRange(Position(line, 0), Position(line, 20)),
+        TextRange(Position(line, 0), Position(line, end)),
         TextRange(Position(line, 4), Position(line, 4 + name.length)),
         emptyList(),
         parameterTypes = "", type = "()",
@@ -172,28 +172,28 @@ class EditImportsTest {
     @Test
     fun `an import another edited file made unused is judged against that file's current text, and its base against its base`() = runTest {
         val other = "src/B.kt"
-        val source = "package a\n\nimport x.info\n\nfun show() = info()\n"
+        val source = "package a\n\nimport x.plus\n\nfun show() = Thing() + 1\n"
         val target = "package a\n\nclass Thing {\n    fun size() = 0\n}\n"
-        val targetAfter = "package a\n\nclass Thing {\n    fun size() = 0\n\n    fun info() = 2\n}\n"
+        val targetAfter = "package a\n\nclass Thing {\n    fun size() = 0\n\n    operator fun plus(n: Int) = 2\n}\n"
         fun thing(last: Int, vararg members: CodeSymbol) = CodeSymbol(
             "Thing", SymbolKind.CLASS, TextRange(Position(2, 0), Position(last, 1)), TextRange(Position(2, 6), Position(2, 11)), members.toList(),
         )
-        fun member(name: String, line: Int) = CodeSymbol(
-            name, SymbolKind.FUNCTION, TextRange(Position(line, 4), Position(line, 18)), TextRange(Position(line, 8), Position(line, 8 + name.length)),
+        fun member(name: String, line: Int, nameAt: Int = 8, end: Int = 18) = CodeSymbol(
+            name, SymbolKind.FUNCTION, TextRange(Position(line, 4), Position(line, end)), TextRange(Position(line, nameAt), Position(line, nameAt + name.length)),
             emptyList(), parameterTypes = "", type = "()",
         )
         val files = FakeFileStore(root, mapOf(path to source, other to target))
         val intelligence = FakeCodeIntelligence(
             symbolsByText = mapOf(
-                source to listOf(function("show", 4)),
+                source to listOf(function("show", 4, end = 24)),
                 target to listOf(thing(4, member("size", 3))),
-                targetAfter to listOf(thing(6, member("size", 3), member("info", 5))),
+                targetAfter to listOf(thing(6, member("size", 3), member("plus", 5, nameAt = 17, end = 33))),
             ),
-            // B.kt's member Thing.info, new in its current text, shadows the imported extension: x.info is unused in A.kt
-            // exactly when B.kt is open at that text, whatever A.kt's own text.
+            // B.kt's operator Thing.plus, new in its current text, shadows the imported extension A.kt uses through `+`, so
+            // A.kt doesn't refer to its name: x.plus is unused in A.kt exactly when B.kt is open at that text, whatever A.kt's own text.
             unusedInContext = { file, _, open ->
                 if (file != root.resolve(path)) null
-                else if ("fun info()" in open.getValue(root.resolve(other))) setOf("x.info")
+                else if ("fun plus(" in open.getValue(root.resolve(other))) setOf("x.plus")
                 else emptySet()
             },
         )
@@ -201,13 +201,13 @@ class EditImportsTest {
         val result = Edit(files, intelligence)(
             listOf(
                 InsertAfter(path, "show", "fun other() = 1"),
-                InsertAfter(other, "Thing/size", "fun info() = 2"),
+                InsertAfter(other, "Thing/size", "operator fun plus(n: Int) = 2"),
             ),
         )
 
         intelligence.assertOneSessionClosedEverything()
-        assertEquals(listOf("x.info"), assertIs<EditResult.Written>(result, "$result").files.first { it.file == path }.importsRemoved)
-        assertEquals("package a\n\nfun show() = info()\n\nfun other() = 1\n", files.content(path))
+        assertEquals(listOf("x.plus"), assertIs<EditResult.Written>(result, "$result").files.first { it.file == path }.importsRemoved)
+        assertEquals("package a\n\nfun show() = Thing() + 1\n\nfun other() = 1\n", files.content(path))
         assertEquals(targetAfter, files.content(other))
     }
 
@@ -224,6 +224,74 @@ class EditImportsTest {
 
         assertEquals(EditResult.Written(listOf(EditedFile(path, listOf(EditedSymbol("greet", 6, 6)), emptyList(), 0, emptyList(), 0, importsRemoved = listOf("b.B")))), result)
         assertEquals(expected, files.content(path))
+    }
+
+    @Test
+    fun `an Edit whose file still refers to every import's name asks nothing about Unused Imports (#224)`() = runTest {
+        val source = "package a\n\nimport b.Bravo\nimport c.Charlie as Chuck\n\nfun greet() = Bravo(Chuck)\n"
+        val expected = "package a\n\nimport b.Bravo\nimport c.Charlie as Chuck\n\nfun greet() = Bravo(Chuck, 2)\n"
+        val files = FakeFileStore(root, mapOf(path to source))
+        val intelligence = FakeCodeIntelligence(
+            symbolsByText = mapOf(source to listOf(function("greet", 5, end = 26)), expected to listOf(function("greet", 5, end = 29))),
+            unusedByText = mapOf(expected to setOf("b.Bravo")),
+        )
+
+        val result = Edit(files, intelligence)(listOf(EditIn(path, "greet", "Chuck)", "Chuck, 2)")))
+
+        intelligence.assertOneSessionClosedEverything()
+        assertEquals(EditResult.Written(listOf(EditedFile(path, listOf(EditedSymbol("greet", 6, 6)), emptyList(), 0, emptyList(), 0))), result)
+        assertEquals(expected, files.content(path))
+        assertEquals(emptyList(), intelligence.unusedAsked)
+    }
+
+    @Test
+    fun `an imported extension the file still calls after a dot is kept without a question (#224)`() = runTest {
+        val source = "package a\n\nimport kotlin.io.path.outputStream\n\nfun greet(p: Path) = p.outputStream()\n\nfun make() = 1\n"
+        val afterDelete = "package a\n\nimport kotlin.io.path.outputStream\n\nfun greet(p: Path) = p.outputStream()\n"
+        val files = FakeFileStore(root, mapOf(path to source))
+        val intelligence = FakeCodeIntelligence(
+            symbolsByText = mapOf(source to listOf(function("greet", 4), function("make", 6)), afterDelete to listOf(function("greet", 4))),
+            unusedByText = mapOf(afterDelete to setOf("kotlin.io.path.outputStream")),
+        )
+
+        val result = Edit(files, intelligence)(listOf(Delete(path, "make")))
+
+        intelligence.assertOneSessionClosedEverything()
+        assertEquals(EditResult.Written(listOf(EditedFile(path, emptyList(), emptyList(), 0, emptyList(), 0))), result)
+        assertEquals(afterDelete, files.content(path))
+        assertEquals(emptyList(), intelligence.unusedAsked)
+    }
+
+    @Test
+    fun `an import whose name occurs only in a comment, a string or another import line is still asked about (#224)`() = runTest {
+        val source = "package a\n\nimport b.Bravo\nimport b.Bravo.Inner\n\n// Bravo\nfun greet() = \"Bravo \${Inner}\"\n\nfun make() = Bravo()\n"
+        val afterDelete = "package a\n\nimport b.Bravo\nimport b.Bravo.Inner\n\n// Bravo\nfun greet() = \"Bravo \${Inner}\"\n"
+        val files = FakeFileStore(root, mapOf(path to source))
+        val intelligence = FakeCodeIntelligence(
+            symbolsByText = mapOf(source to listOf(function("greet", 6), function("make", 8)), afterDelete to listOf(function("greet", 6))),
+        )
+
+        Edit(files, intelligence)(listOf(Delete(path, "make")))
+
+        intelligence.assertOneSessionClosedEverything()
+        assertEquals(listOf(root.resolve(path) to setOf("b.Bravo", "b.Bravo.Inner")), intelligence.unusedAsked)
+    }
+
+    @Test
+    fun `an import used only through an operator is still asked about, and kept when it is used (#224)`() = runTest {
+        val source = "package a\n\nimport b.getValue\n\nval greeting by lazy { 1 }\n\nfun make() = 1\n"
+        val afterDelete = "package a\n\nimport b.getValue\n\nval greeting by lazy { 1 }\n"
+        val files = FakeFileStore(root, mapOf(path to source))
+        val intelligence = FakeCodeIntelligence(
+            symbolsByText = mapOf(source to listOf(function("greeting", 4), function("make", 6)), afterDelete to listOf(function("greeting", 4))),
+        )
+
+        val result = Edit(files, intelligence)(listOf(Delete(path, "make")))
+
+        intelligence.assertOneSessionClosedEverything()
+        assertEquals(listOf(root.resolve(path) to setOf("b.getValue")), intelligence.unusedAsked)
+        assertEquals(EditResult.Written(listOf(EditedFile(path, emptyList(), emptyList(), 0, emptyList(), 0))), result)
+        assertEquals(afterDelete, files.content(path))
     }
 
     @Test

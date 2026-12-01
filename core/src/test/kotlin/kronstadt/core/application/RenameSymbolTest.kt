@@ -166,12 +166,16 @@ class RenameSymbolTest {
 
     private val withUnused = main.replace("import a.Greeter\n", "import a.Greeter\nimport a.Unused\n")
 
-    /** Renames `Greeter` in [withUnused] the way kotlin-lsp does: its answer also deletes `import a.Unused`, in one edit across lines. */
+    /**
+     * Renames `Greeter` in [source], [withUnused] or a text that only adds lines at its end, the way kotlin-lsp does: its
+     * answer also deletes `import a.Unused`, in one edit across lines.
+     */
     private suspend fun renameDroppingUnused(
         unusedByText: Map<String, Set<String>>,
         undecidedByText: Map<String, Set<String>> = emptyMap(),
-    ): Pair<FakeFileStore, RenameResult> {
-        val files = FakeFileStore(root, mapOf(classPath to greeting, mainPath to withUnused))
+        source: String = withUnused,
+    ): Triple<FakeFileStore, RenameResult, FakeCodeIntelligence> {
+        val files = FakeFileStore(root, mapOf(classPath to greeting, mainPath to source))
         fun renamed(newName: String) = Rename.Changes(
             listOf(
                 FileChange.Edited(
@@ -192,7 +196,18 @@ class RenameSymbolTest {
             unusedByText = unusedByText,
             undecidedByText = undecidedByText,
         )
-        return files to RenameSymbol(files, intelligence)("Greeter", "Host", file = classPath)
+        return Triple(files, RenameSymbol(files, intelligence)("Greeter", "Host", file = classPath), intelligence)
+    }
+
+    @Test
+    fun `an import kotlin-lsp removes is still asked about while the file refers to its name, as one a renamed member shadows (#224)`() = runTest {
+        val source = withUnused + "\nval kept = Unused\n"
+        // As if the rename made a member named Unused shadow the import: kt_edit's name rule would keep it.
+        val (files, result, intelligence) = renameDroppingUnused(mapOf(source.replace("Greeter", "Host") to setOf("a.Unused")), source = source)
+
+        assertEquals(source.replace("Greeter", "Host").replace("import a.Unused\n", ""), files.content(mainPath))
+        assertEquals(listOf(RemovedImport(mainPath, "a.Unused")), assertIs<RenameResult.Renamed>(result, "$result").importsRemoved)
+        assertEquals(setOf("a.Unused"), intelligence.unusedAsked.first().second)
     }
 
     @Test
