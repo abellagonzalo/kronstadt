@@ -18,6 +18,10 @@ public class ImportDirective internal constructor(
     /** Whether this is a star import, e.g. `a.b.*`. */
     public val isStar: Boolean get() = key.endsWith(".*")
 
+    /** The simple name this directive brings into scope, backticks aside: its alias if it has one, e.g. `C` for `a.b.C`, and `*` for a star import. */
+    public val importedName: String
+        get() = (text.substringAfter(" as ", "").ifEmpty { text.substringAfterLast('.') }).trim().removeSurrounding("`")
+
     /** Whether [star], a star import, brings this directive's name into scope too: it imports from that package, without an alias. */
     public fun isCoveredBy(star: ImportDirective): Boolean =
         star.isStar && !isStar && !isAliased && key.substringBeforeLast('.') + ".*" == star.key
@@ -151,6 +155,61 @@ public class ImportRemoval internal constructor(
 /** The import directives in this file's header, in the order it lists them. */
 public val TextDocument.imports: List<ImportDirective>
     get() = FileHeader.of(text).imports.map { it.directive }
+
+/**
+ * The names this text's code refers to, backticks aside: identifiers outside its package and import lines, comments, and
+ * string and character literals (templates in strings too). A name right after a `.` counts only if [afterDot]: there it
+ * is a member's, or an extension's, e.g. an imported `outputStream` called as `x.outputStream()`. A name used only
+ * through an operator or a convention (`getValue` through `by`, `plus` through `+`, `component1` through destructuring)
+ * isn't written, so it isn't here.
+ */
+public fun TextDocument.namesInCode(afterDot: Boolean): Set<String> {
+    val names = mutableSetOf<String>()
+    var i = 0
+    var lineStart = true
+    var dotBefore = false
+    /** Moves [i] past the first [end] at or after [from], or to the end of the text. */
+    fun skipPast(end: String, from: Int) {
+        val at = text.indexOf(end, from)
+        i = if (at < 0) text.length else at + end.length
+    }
+    /** Moves [i] to the end of its line, its line break or the end of the text. */
+    fun skipLine() {
+        i = text.indexOf('\n', i).takeIf { it >= 0 } ?: text.length
+    }
+    while (i < text.length) {
+        val c = text[i]
+        when {
+            c == '\n' -> { lineStart = true; dotBefore = false; i++ }
+            c.isWhitespace() -> i++
+            text.startsWith("//", i) -> skipLine()
+            text.startsWith("/*", i) -> skipPast("*/", i + 2)
+            text.startsWith("\"\"\"", i) -> skipPast("\"\"\"", i + 3)
+            c == '"' || c == '\'' -> {
+                i++
+                while (i < text.length && text[i] != c && text[i] != '\n') i += if (text[i] == '\\') 2 else 1
+                i++
+                lineStart = false; dotBefore = false
+            }
+            c == '`' -> {
+                val end = text.indexOf('`', i + 1).takeIf { it >= 0 } ?: text.length
+                if (afterDot || !dotBefore) names += text.substring(i + 1, end)
+                i = end + 1
+                lineStart = false; dotBefore = false
+            }
+            c.isJavaIdentifierStart() -> {
+                val start = i
+                while (i < text.length && text[i].isJavaIdentifierPart()) i++
+                val word = text.substring(start, i)
+                if (lineStart && (word == "import" || word == "package")) skipLine()
+                else if (afterDot || !dotBefore) names += word
+                lineStart = false; dotBefore = false
+            }
+            else -> { dotBefore = c == '.'; lineStart = false; i++ }
+        }
+    }
+    return names
+}
 
 /**
  * The removal of those of [drop] this file has, each with its line; null if none goes. Only an import alone on its line

@@ -315,4 +315,20 @@ class ImportsTest {
             removing(text, "b.Bravo", "c.Charlie", "e.Echo"),
         )
     }
+
+    @Test
+    fun `the names code refers to leave out comments, literals and the header, and those after a dot only on request`() {
+        val document = TextDocument(
+            "package a.pkg\n\nimport b.Hidden\n\n// Comment\n/* Block */\nfun f(p: Path) = p.outputStream(`Odd Name`, \"Text \${Template}\", 'c')?.close()\n",
+        )
+        val code = setOf("fun", "f", "p", "Path", "Odd Name")
+
+        assertEquals(code, document.namesInCode(afterDot = false))
+        assertEquals(code + setOf("outputStream", "close"), document.namesInCode(afterDot = true))
+    }
+
+    @Test
+    fun `an import's name is its alias if it has one, else its last segment, backticks aside`() {
+        assertEquals(listOf("C", "D", "is", "*"), imports("a.b.C", "a.b.C as D", "a.b.`is`", "a.b.*").map { it.importedName })
+    }
 }

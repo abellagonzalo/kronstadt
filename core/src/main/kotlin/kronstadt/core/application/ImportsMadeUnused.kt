@@ -3,6 +3,7 @@ package kronstadt.core.application
 import kronstadt.core.domain.ImportDirective
 import kronstadt.core.domain.TextDocument
 import kronstadt.core.domain.imports
+import kronstadt.core.domain.namesInCode
 import kronstadt.core.domain.removingImports
 import kronstadt.core.port.AnalysisSession
 import java.nio.file.Path
@@ -16,6 +17,13 @@ import kotlin.time.Duration
  * unused, e.g. in a base that didn't compile (#193). Each of a file's questions has the whole [budget], so a file whose
  * checks are slow can't leave the others without an answer (#209). Shared by Edit and RenameSymbol.
  *
+ * If [referredIsUsed], an import whose name the file's current code still refers to, even as a member or an extension
+ * after a `.`, counts as used without asking (#224): most Edits leave every import's name in the file, and asking costs a
+ * round-trip each. A name shadowing its unused import only keeps that import. An import used only through an operator or
+ * a convention (`getValue` through `by`) has no name in the code, so it is still asked about. With nothing left to ask
+ * about in any file, no file is brought to any text. A rename asks about only the imports kotlin-lsp's answer dropped,
+ * and one of those whose name is still referred to is mostly one a renamed member now shadows, so it doesn't skip them.
+ *
  * A file's imports can depend on another edited file, so the change is judged as a whole (#138): every edited file is
  * brought to its current text before any is asked about its current text, and to its base before any is asked about
  * its base. Analysing a file with a text is what brings it to that text, and asking about a file brings it there too.
@@ -24,6 +32,7 @@ import kotlin.time.Duration
 internal suspend fun ShadowWorkspace.removeImportsMadeUnused(
     session: AnalysisSession,
     budget: Duration,
+    referredIsUsed: Boolean,
     eligible: (file: Path, imports: Set<ImportDirective>) -> Set<ImportDirective>,
 ): ImportsMadeUnused {
     val edited = editedBases().map { (file, base) ->
@@ -34,7 +43,14 @@ internal suspend fun ShadowWorkspace.removeImportsMadeUnused(
         edited.forEach { if (it !== asked) session.documentSymbols(it.file, of(it)) }
 
     // Only an import the base had can have been used before.
-    val asked = edited.mapNotNull { texts -> eligible(texts.file, texts.baseImports).takeIf { it.isNotEmpty() }?.let { texts to it } }
+    val asked = edited.mapNotNull { texts ->
+        val among = eligible(texts.file, texts.baseImports).takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        val unreferred = if (!referredIsUsed) among else {
+            val referred = texts.current.namesInCode(afterDot = true)
+            among.filterTo(mutableSetOf()) { it.importedName !in referred }
+        }
+        unreferred.takeIf { it.isNotEmpty() }?.let { texts to it }
+    }
     if (asked.isEmpty()) return ImportsMadeUnused()
     bringAll(asked.first().first) { it.current }
     val suspected = asked.mapNotNull { (texts, among) ->
