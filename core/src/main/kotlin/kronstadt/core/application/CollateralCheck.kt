@@ -26,10 +26,11 @@ internal data class ChangedFile(val file: Path, val base: TextDocument, val curr
  * Looks for an Edit's Collateral Errors (see [CollateralErrors]) once Validation passed, before Write-back, in the Edit's
  * [session]. Only an Edit that changed the header of a Symbol that existed before it, or that added a direct subtype of a
  * sealed type that existed before it, is checked: the files that used such a Symbol or sealed type before the Edit, other
- * than the changed ones, each once and at most [CollateralErrors.MAX_FILES] in all, get their diagnostics pulled while
- * every changed file is at its base text and again once every one is at its current text, and the errors the Edit added
- * are reported, as Validation finds them. The check has its own [timeout], and neither running out of it nor failing
- * fails the Edit.
+ * than the changed ones, each once and at most [CollateralErrors.MAX_FILES] in all, get their diagnostics pulled once
+ * every changed file is at its current text. Only errors the Edit added are reported, so only the files with an error
+ * then get their diagnostics pulled again, with every changed file back at its base text, and the errors the Edit added
+ * are reported, as Validation finds them (#223). The check has its own [timeout], and neither running out of it nor
+ * failing fails the Edit.
  *
  * A header is what the language server shows of a Symbol: its kind, receiver, parameters and type. A new subtype is a
  * class-like Symbol whose path doesn't resolve in its file's base text (or in a file the Edit created), and its direct
@@ -61,7 +62,7 @@ internal class CollateralCheck(
         }
         val sealedExtended = sealedSupertypesOfNewSymbols(changed)
         if (withChangedHeaders.isEmpty() && sealedExtended.isEmpty()) return CollateralErrors()
-        // Every changed file back at its base text: Usages and base diagnostics are of the code as it was before the Edit.
+        // Every changed file back at its base text: Usages are of the code as it was before the Edit.
         changed.forEach { session.documentSymbols(it.file, it.base) }
         val changedFiles = changed.map { it.file }.toSet()
         val using = (withChangedHeaders + sealedExtended).distinct()
@@ -71,13 +72,17 @@ internal class CollateralCheck(
             .filter { it !in changedFiles && AnalysedFile.isKotlin(it) && files.resolve(it.toString()) == it }
             .mapNotNull { file -> files.read(file)?.let { file to it } }
         val checked = using.take(CollateralErrors.MAX_FILES)
-        val before = checked.map { (file, document) -> Validation.withoutSpurious(file, session.diagnostics(file, document)) }
         // Analysing every current text is what changes every changed file to it.
         changed.forEach { session.documentSymbols(it.file, it.current) }
         val after = checked.map { (file, document) -> Validation.withoutSpurious(file, session.diagnostics(file, document)) }
-        val errors = checked.indices.flatMap { i ->
+        // Only new errors are reported, so a file without one now needs no base diagnostics. Write-back re-syncs every
+        // file it writes, so leaving the changed files at their base text is fine.
+        val broken = checked.indices.filter { i -> after[i].any { it.severity == Severity.ERROR } }
+        if (broken.isNotEmpty()) changed.forEach { session.documentSymbols(it.file, it.base) }
+        val errors = broken.flatMap { i ->
             val (file, document) = checked[i]
-            val introduced = Validation.introduced(before[i], after[i], Severity.ERROR, editedLines = emptyList())
+            val before = Validation.withoutSpurious(file, session.diagnostics(file, document))
+            val introduced = Validation.introduced(before, after[i], Severity.ERROR, editedLines = emptyList())
             if (introduced.isEmpty()) return@flatMap emptyList()
             val analysed = analysed(file, document)
             introduced.map { problem(analysed, it) }

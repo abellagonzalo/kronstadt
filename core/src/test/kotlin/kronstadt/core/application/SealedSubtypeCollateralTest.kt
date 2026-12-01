@@ -228,6 +228,7 @@ class SealedSubtypeCollateralTest {
 
         assertEquals(3, assertIs<EditResult.Written>(result).collateral.filesUnchecked)
         val pulls = intelligence.diagnosed.filterNot { it == root.resolve(c) || it == root.resolve(d) }.groupingBy { it }.eachCount()
-        assertEquals(callers.take(20).associate { root.resolve(it) to 2 }, pulls)
+        // No caller has an error after the Edit, so each gets one pull and none at its base text.
+        assertEquals(callers.take(20).associate { root.resolve(it) to 1 }, pulls)
     }
 }

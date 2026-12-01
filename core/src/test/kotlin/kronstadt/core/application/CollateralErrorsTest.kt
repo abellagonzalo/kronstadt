@@ -115,6 +115,49 @@ class CollateralErrorsTest {
     }
 
     @Test
+    fun `an untouched file with no error after the Edit gets no diagnostics pulled with the changed file at its base`() = runTest {
+        val intelligence = intelligence(newErrors = emptyList())
+
+        val result = Edit(files(), intelligence)(Replace(a, "answer", "fun answer(): String = \"1\""))
+
+        assertEquals(CollateralErrors(), assertIs<EditResult.Written>(result).collateral)
+        assertEquals(listOf(answerString), intelligence.diagnosedWith.filter { it.first == root.resolve(b) }.map { it.second[root.resolve(a)] })
+    }
+
+    @Test
+    fun `of two untouched files, only the one the Edit broke gets its base diagnostics pulled, and only its new error is reported`() = runTest {
+        val c = "src/C.kt"
+        val files = FakeFileStore(root, mapOf(a to answer, b to caller, c to caller))
+        val gone = error(2, "Unresolved reference 'gone'.")
+        val intelligence = FakeCodeIntelligence(
+            symbolsByText = mapOf(
+                answer to listOf(function(answer, "answer", 2, "(): Int")),
+                answerString to listOf(function(answerString, "answer", 2, "(): String")),
+                caller to listOf(function(caller, "use", 4, "(): Int")),
+            ),
+            references = mapOf(
+                (root.resolve(a) to Position(2, 4)) to listOf(b, c).map { SourceLocation(root.resolve(it), range(4, 17, 23)) },
+            ),
+            // B had an error already and breaks once `answer` returns a String; C never has one.
+            diagnosticsInContext = { file, _, open ->
+                when (file) {
+                    root.resolve(b) -> listOf(gone) + if (open[root.resolve(a)] == answerString) listOf(error(4, mismatch)) else emptyList()
+                    root.resolve(c) -> emptyList()
+                    else -> null
+                }
+            },
+        )
+
+        val result = Edit(files, intelligence)(Replace(a, "answer", "fun answer(): String = \"1\""))
+
+        assertEquals(listOf(b to mismatch), assertIs<EditResult.Written>(result).collateral.errors.map { it.file to it.message })
+        assertEquals(
+            listOf(root.resolve(b)),
+            intelligence.diagnosedWith.filter { (file, open) -> file != root.resolve(a) && open[root.resolve(a)] == answer }.map { it.first },
+        )
+    }
+
+    @Test
     fun `renaming a Symbol reports the Usages it left unresolved`() = runTest {
         val result = Edit(files(), intelligence())(Replace(a, "answer", "fun reply(): Int = 1"))
 
