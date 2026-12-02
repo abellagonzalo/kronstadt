@@ -14,6 +14,7 @@ import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -160,6 +161,38 @@ class CollateralErrorsTest {
     }
 
     @Test
+    fun `an untouched file's diagnostics are pulled with every changed file at the round's text, current then base`() = runTest {
+        val c = "src/C.kt"
+        val other = "package c\n\nfun other(): Int = 1\n"
+        val otherTwo = "package c\n\nfun other(): Int = 2\n"
+        val files = FakeFileStore(root, mapOf(a to answer, b to caller, c to other))
+        val intelligence = FakeCodeIntelligence(
+            symbolsByText = mapOf(
+                answer to listOf(function(answer, "answer", 2, "(): Int")),
+                answerString to listOf(function(answerString, "answer", 2, "(): String")),
+                caller to listOf(function(caller, "use", 4, "(): Int")),
+                other to listOf(function(other, "other", 2, "(): Int")),
+                otherTwo to listOf(function(otherTwo, "other", 2, "(): Int")),
+            ),
+            references = mapOf((root.resolve(a) to Position(2, 4)) to listOf(SourceLocation(root.resolve(b), range(4, 17, 23)))),
+            // B breaks only once both A and C are at their current text.
+            diagnosticsInContext = { file, _, open ->
+                if (file == root.resolve(b) && open[root.resolve(a)] == answerString && open[root.resolve(c)] == otherTwo) listOf(error(4, mismatch)) else emptyList()
+            },
+        )
+
+        val result = Edit(files, intelligence)(
+            listOf(Replace(a, "answer", "fun answer(): String = \"1\""), Replace(c, "other", "fun other(): Int = 2")),
+        )
+
+        assertEquals(listOf(b to mismatch), assertIs<EditResult.Written>(result).collateral.errors.map { it.file to it.message })
+        assertEquals(
+            listOf(answerString to otherTwo, answer to other),
+            intelligence.diagnosedWith.filter { it.first == root.resolve(b) }.map { (_, open) -> open[root.resolve(a)] to open[root.resolve(c)] },
+        )
+    }
+
+    @Test
     fun `renaming a Symbol reports the Usages it left unresolved`() = runTest {
         val result = Edit(files(), intelligence())(Replace(a, "answer", "fun reply(): Int = 1"))
 
@@ -225,6 +258,27 @@ class CollateralErrorsTest {
         assertEquals(callers.take(10), collateral.errors.map { it.file })
         assertEquals(10, collateral.moreErrors)
         assertEquals(callers.take(20).map(root::resolve).toSet(), intelligence.diagnosed.filterNot { it == root.resolve(a) }.toSet())
+    }
+
+    @Test
+    fun `the untouched files' diagnostics are pulled concurrently, at most 4 at a time`() = runTest {
+        val callers = (1..20).map { "src/C$it.kt" }
+        val files = FakeFileStore(root, mapOf(a to answer) + callers.associateWith { caller })
+        var inFlight = 0
+        var peak = 0
+        val intelligence = intelligence(
+            references = callers.map { SourceLocation(root.resolve(it), range(4, 17, 23)) },
+            beforeDiagnostics = {
+                peak = maxOf(peak, ++inFlight)
+                delay(100.milliseconds)
+                inFlight--
+            },
+        )
+
+        val result = Edit(files, intelligence)(Replace(a, "answer", "fun answer(): String = \"1\""))
+
+        assertEquals(callers.take(10), assertIs<EditResult.Written>(result).collateral.errors.map { it.file })
+        assertEquals(4, peak)
     }
 
     @Test

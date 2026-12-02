@@ -74,14 +74,16 @@ internal class CollateralCheck(
         val checked = using.take(CollateralErrors.MAX_FILES)
         // Analysing every current text is what changes every changed file to it.
         changed.forEach { session.documentSymbols(it.file, it.current) }
-        val after = checked.map { (file, document) -> Validation.withoutSpurious(file, session.diagnostics(file, document)) }
+        val after = session.diagnosticsOf(checked).mapIndexed { i, diagnostics -> Validation.withoutSpurious(checked[i].first, diagnostics) }
         // Only new errors are reported, so a file without one now needs no base diagnostics. Write-back re-syncs every
         // file it writes, so leaving the changed files at their base text is fine.
         val withErrorsNow = checked.zip(after).filter { (_, now) -> now.any { it.severity == Severity.ERROR } }
         if (withErrorsNow.isNotEmpty()) changed.forEach { session.documentSymbols(it.file, it.base) }
-        val errors = withErrorsNow.flatMap { (checkedFile, now) ->
-            val (file, document) = checkedFile
-            val before = Validation.withoutSpurious(file, session.diagnostics(file, document))
+        val pulledAtBase = session.diagnosticsOf(withErrorsNow.map { it.first })
+        val errors = withErrorsNow.zip(pulledAtBase).flatMap { (withError, atBase) ->
+            val (file, document) = withError.first
+            val now = withError.second
+            val before = Validation.withoutSpurious(file, atBase)
             val introduced = Validation.introduced(before, now, Severity.ERROR, editedLines = emptyList())
             if (introduced.isEmpty()) return@flatMap emptyList()
             val analysed = analysed(file, document)

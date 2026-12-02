@@ -280,6 +280,31 @@ class ShadowWorkspaceTest {
     }
 
     @Test
+    fun `a file's base diagnostics are pulled with every other edited file at its base, even if it was left at its current text`() {
+        val files = FakeFileStore(root, mapOf(a to source, b to other))
+        val mismatch = error(2, "Type mismatch")
+        // A breaks once B's `one` returns a String, whatever A's own text.
+        val intelligence = FakeCodeIntelligence(
+            symbolsByText = mapOf(
+                source to sourceSymbols,
+                aEdited to listOf(function(aEdited, "one", 2), function(aEdited, "four", 4)),
+                other to listOf(function(other, "one", 2)),
+                otherEdited to listOf(function(otherEdited, "one", 2)),
+            ),
+            diagnosticsInContext = { file, _, open -> if (file == root.resolve(a) && open[root.resolve(b)] == otherEdited) listOf(mismatch) else emptyList() },
+        )
+
+        shadow(files, intelligence) {
+            editBoth()
+            // As removing imports made unused leaves it: B at its current text.
+            analysed(root.resolve(b))
+
+            val rejected = assertIs<ValidationFailure.Rejected>(assertIs<ShadowWorkspace.Validated.Failed>(validate()).failure)
+            assertEquals(listOf(a to 3), rejected.newErrors.map { it.file to it.line })
+        }
+    }
+
+    @Test
     fun `a Validation that passes reports each touched file, in the order the Edit touched them`() {
         val files = FakeFileStore(root, mapOf(a to source, b to other))
 

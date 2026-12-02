@@ -55,7 +55,11 @@ public interface AnalysisSession {
     /** Symbols declared in [document], the content of [file], as a tree. */
     public suspend fun documentSymbols(file: Path, document: TextDocument): List<CodeSymbol>
 
-    /** Diagnostics for exactly [document] as the content of [file], pulled on demand. */
+    /**
+     * Diagnostics for exactly [document] as the content of [file], pulled on demand. They depend on the other open
+     * documents' text too, and a pull syncs only [file], so a caller may pull several files concurrently once it has brought
+     * every one of them to the text it wants them pulled with.
+     */
     public suspend fun diagnostics(file: Path, document: TextDocument): List<Diagnostic>
 
     /**
