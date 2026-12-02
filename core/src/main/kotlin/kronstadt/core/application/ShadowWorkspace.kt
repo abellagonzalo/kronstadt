@@ -304,15 +304,17 @@ internal class ShadowWorkspace(
     suspend fun validate(inBase: (String) -> String = { it }): Validated {
         val edited = touched.filterValues { it.isChanged }.entries.toList()
         val pulled = withTimeoutOrNull(validationTimeout) {
-            val before = edited.map { (file, it) ->
-                // A created file is pulled at its empty base too, so other files' base diagnostics don't see its
-                // declarations; it had no errors before the Edit.
-                val diagnostics = session.diagnostics(file, it.base)
+            // Every file at its base first: removing imports made unused may have left some at their current text. A created file is put at its empty base too, so other files' base diagnostics don't
+            // see its declarations; it had no errors before the Edit.
+            edited.forEach { (file, it) -> session.documentSymbols(file, it.base) }
+            val before = session.diagnosticsOf(edited.map { (file, it) -> file to it.base }).mapIndexed { i, diagnostics ->
+                val (file, it) = edited[i]
                 if (it.isCreated) emptyList() else Validation.withoutSpurious(file, diagnostics).map { d -> d.copy(message = inBase(d.message)) }
             }
             // Analysing every current text first is what changes every file to it.
             val analysed = edited.map { (file, it) -> analyse(file, it.current) }
-            val after = edited.map { (file, it) -> Validation.withoutSpurious(file, session.diagnostics(file, it.current)) }
+            val after = session.diagnosticsOf(edited.map { (file, it) -> file to it.current })
+                .mapIndexed { i, diagnostics -> Validation.withoutSpurious(edited[i].key, diagnostics) }
             Triple(before, analysed, after)
         } ?: return Validated.Failed(ValidationFailure.TimedOut)
         val (before, analysed, after) = pulled
