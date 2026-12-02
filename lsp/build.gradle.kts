@@ -1,3 +1,5 @@
+import kronstadt.buildlogic.runContractPartition
+
 // Adapter: implements the CodeIntelligence port by talking to a Kotlin language server over LSP.
 plugins {
     id("kronstadt.kotlin-conventions")
@@ -14,6 +16,7 @@ dependencies {
 
 // Seam 2: contract tests against a real kotlin-lsp (must be on PATH, or set KRONSTADT_LANGUAGE_SERVER).
 // Slow, so `test` skips them; run with `./gradlew :lsp:contractTest`.
+// Add -PcontractPartition=<index>/<count> to run one partition of the classes (#221).
 tasks.test {
     useJUnitPlatform { excludeTags("contract") }
 }
@@ -30,4 +33,5 @@ val contractTest by tasks.registering(Test::class) {
     inputs.dir("src/test/fixture-explicit-api")
     outputs.upToDateWhen { false }
     testLogging { events("passed", "failed", "skipped") }
+    runContractPartition()
 }

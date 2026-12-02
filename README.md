@@ -58,7 +58,8 @@ Requires JDK 25.
 ```
 
 The contract tests import and index the fixture project in `lsp/src/test/fixture` with the kotlin-lsp on your PATH
-(or `$KRONSTADT_LANGUAGE_SERVER`).
+(or `$KRONSTADT_LANGUAGE_SERVER`). Add `-PcontractPartition=<index>/<count>` (e.g. `2/4`) to run only one partition of
+each module's contract test classes, as the Contract tests workflow does in parallel jobs.
 
 ## Use with Claude Code
 

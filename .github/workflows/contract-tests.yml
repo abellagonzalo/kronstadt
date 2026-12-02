@@ -1,6 +1,8 @@
 # Seam 2: the lsp adapter and the server against a real kotlin-lsp.
 # Runs only on demand (Actions tab > Run workflow): too slow to run on every change, so the PR gate is Build alone.
 # Locally: ./gradlew :lsp:contractTest :server:contractTest
+# One partition of the test classes: ./gradlew :lsp:contractTest :server:contractTest -PcontractPartition=2/4
+# Each test class starts its own kotlin-lsp, so the classes are split across parallel jobs (#221).
 # macOS because Index Seeds call clonefile(2) and renamex_np(2).
 # KOTLIN_LSP_VERSION is the tested version in the README (ADR 0001); bump both together.
 name: Contract tests
@@ -15,10 +17,32 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The number of partitions, the only place it is set.
+  PARTITIONS: 4
+
 jobs:
+  # A matrix or a job name can't read env, so this job hands on PARTITIONS and the list [1, ..., PARTITIONS].
+  partitions:
+    runs-on: ubuntu-latest
+    outputs:
+      count: ${{ steps.list.outputs.count }}
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - id: list
+        run: |
+          echo "count=$PARTITIONS" >> "$GITHUB_OUTPUT"
+          echo "list=[$(seq -s , 1 "$PARTITIONS")]" >> "$GITHUB_OUTPUT"
+
   contract-tests:
+    name: contract-tests (${{ matrix.partition }}/${{ needs.partitions.outputs.count }})
+    needs: partitions
     runs-on: macos-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: ${{ fromJSON(needs.partitions.outputs.list) }}
     env:
       KOTLIN_LSP_VERSION: 271.3588.0
     steps:
@@ -36,9 +60,9 @@ jobs:
             echo "::error::Homebrew installed kotlin-lsp $installed, but Kronstadt is tested against $KOTLIN_LSP_VERSION"
             exit 1
           fi
-      - run: ./gradlew :lsp:contractTest :server:contractTest
+      - run: ./gradlew :lsp:contractTest :server:contractTest -PcontractPartition=${{ matrix.partition }}/$PARTITIONS
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: contract-test-reports
+          name: contract-test-reports-${{ matrix.partition }}-of-${{ env.PARTITIONS }}
           path: '**/build/reports/tests/'

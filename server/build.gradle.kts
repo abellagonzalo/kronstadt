@@ -1,3 +1,5 @@
+import kronstadt.buildlogic.runContractPartition
+
 // MCP stdio server: wires adapters into use cases and exposes them as tools.
 plugins {
     id("kronstadt.kotlin-conventions")
@@ -53,6 +55,7 @@ tasks.startScripts {
 
 // Seam 2: contract tests that run the server against a real kotlin-lsp (must be on PATH, or set
 // KRONSTADT_LANGUAGE_SERVER). Slow, so `test` skips them; run with `./gradlew :server:contractTest`.
+// Add -PcontractPartition=<index>/<count> to run one partition of the classes (#221).
 tasks.test {
     useJUnitPlatform { excludeTags("contract", "launcher") }
 }
@@ -82,4 +85,5 @@ val contractTest by tasks.registering(Test::class) {
     inputs.dir(fixture)
     outputs.upToDateWhen { false }
     testLogging { events("passed", "failed", "skipped") }
+    runContractPartition()
 }
