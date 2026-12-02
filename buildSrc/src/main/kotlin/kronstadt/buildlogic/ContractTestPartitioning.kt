@@ -8,22 +8,26 @@ import org.objectweb.asm.Opcodes
 import java.io.File
 
 /**
- * Makes this contract test task run only the classes of partition `-PcontractPartition=<index>/<count>` ([value]),
- * so CI can run the partitions in parallel jobs. Without [value] it runs every contract test, as before.
+ * Makes this contract test task run only the classes of partition `-PcontractPartition=<index>/<count>`, so CI can
+ * run the partitions in parallel jobs. Without the property it runs every contract test, as before.
  *
  * A contract test class is one annotated `@Tag("contract")`; each module's classes are partitioned on their own.
  * A partition that gets no classes from this module passes.
  */
-fun Test.runContractPartition(value: String?) {
-    if (value == null) return
-    val partition = ContractPartition.parse(value)
+fun Test.runContractPartition() {
+    val property = project.providers.gradleProperty("contractPartition").orNull ?: return
+    val partition = ContractPartition.parse(property)
     failOnNoDiscoveredTests.set(false)
     val classesDirs = testClassesDirs
     val task = this
     doFirst {
         val classes = contractTestClasses(classesDirs)
         val selected = partition.select(classes)
-        (classes - selected.toSet()).forEach { task.exclude(it.replace('.', '/') + ".class") }
+        for (excluded in classes - selected.toSet()) {
+            val classFile = excluded.replace('.', '/')
+            // Its nested classes too, which JUnit runs as part of it.
+            task.exclude("$classFile.class", "$classFile$*.class")
+        }
         logger.lifecycle(
             "Contract partition ${partition.index}/${partition.count} of $path runs ${selected.size} of ${classes.size} classes: " +
                 selected.joinToString { it.substringAfterLast('.') },
@@ -35,10 +39,10 @@ fun Test.runContractPartition(value: String?) {
 private fun contractTestClasses(classesDirs: Iterable<File>): List<String> =
     classesDirs.filter { it.isDirectory }
         .flatMap { dir -> dir.walk().filter { it.isFile && it.extension == "class" }.toList() }
-        .mapNotNull { contractTestClass(it.readBytes()) }
+        .mapNotNull { contractTestClassName(it.readBytes()) }
 
 /** The class's fully qualified name if it is annotated `@Tag("contract")`, else null. */
-private fun contractTestClass(bytes: ByteArray): String? {
+private fun contractTestClassName(bytes: ByteArray): String? {
     var name: String? = null
     var tagged = false
     val visitor = object : ClassVisitor(Opcodes.ASM9) {

@@ -33,5 +33,5 @@ val contractTest by tasks.registering(Test::class) {
     inputs.dir("src/test/fixture-explicit-api")
     outputs.upToDateWhen { false }
     testLogging { events("passed", "failed", "skipped") }
-    runContractPartition(providers.gradleProperty("contractPartition").orNull)
+    runContractPartition()
 }
