@@ -38,7 +38,7 @@ class EditImportsTest {
     ): Pair<EditResult, FakeFileStore> {
         val files = FakeFileStore(root, mapOf(path to source))
         val intelligence = FakeCodeIntelligence(symbolsByText = symbolsByText, unusedByText = unusedByText, undecidedByText = undecidedByText)
-        val result = Edit(files, intelligence)(operations.toList())
+        val result = Edit(files, intelligence, WriteCalls())(operations.toList())
         intelligence.assertOneSessionClosedEverything()
         return result to files
     }
@@ -146,7 +146,7 @@ class EditImportsTest {
             unusedByText = mapOf("package a\n\nimport b.B\nimport c.C\n\nfun greet(): Int = 1\n" to setOf("b.B", "c.C")),
         )
 
-        val result = Edit(files, intelligence)(
+        val result = Edit(files, intelligence, WriteCalls())(
             listOf(
                 Delete(path, "make", imports = listOf("c.C")),
                 InsertAfter(other, "hello", "fun make() = B(1)", imports = listOf("b.B")),
@@ -198,7 +198,7 @@ class EditImportsTest {
             },
         )
 
-        val result = Edit(files, intelligence)(
+        val result = Edit(files, intelligence, WriteCalls())(
             listOf(
                 InsertAfter(path, "show", "fun other() = 1"),
                 InsertAfter(other, "Thing/size", "operator fun plus(n: Int) = 2"),
@@ -236,7 +236,7 @@ class EditImportsTest {
             unusedByText = mapOf(expected to setOf("b.Bravo")),
         )
 
-        val result = Edit(files, intelligence)(listOf(EditIn(path, "greet", "Chuck)", "Chuck, 2)")))
+        val result = Edit(files, intelligence, WriteCalls())(listOf(EditIn(path, "greet", "Chuck)", "Chuck, 2)")))
 
         intelligence.assertOneSessionClosedEverything()
         assertEquals(EditResult.Written(listOf(EditedFile(path, listOf(EditedSymbol("greet", 6, 6)), emptyList(), 0, emptyList(), 0))), result)
@@ -254,7 +254,7 @@ class EditImportsTest {
             unusedByText = mapOf(afterDelete to setOf("kotlin.io.path.outputStream")),
         )
 
-        val result = Edit(files, intelligence)(listOf(Delete(path, "make")))
+        val result = Edit(files, intelligence, WriteCalls())(listOf(Delete(path, "make")))
 
         intelligence.assertOneSessionClosedEverything()
         assertEquals(EditResult.Written(listOf(EditedFile(path, emptyList(), emptyList(), 0, emptyList(), 0))), result)
@@ -271,7 +271,7 @@ class EditImportsTest {
             symbolsByText = mapOf(source to listOf(function("greet", 6), function("make", 8)), afterDelete to listOf(function("greet", 6))),
         )
 
-        Edit(files, intelligence)(listOf(Delete(path, "make")))
+        Edit(files, intelligence, WriteCalls())(listOf(Delete(path, "make")))
 
         intelligence.assertOneSessionClosedEverything()
         assertEquals(listOf(root.resolve(path) to setOf("b.Bravo", "b.Bravo.Inner")), intelligence.unusedAsked)
@@ -286,7 +286,7 @@ class EditImportsTest {
             symbolsByText = mapOf(source to listOf(function("greeting", 4), function("make", 6)), afterDelete to listOf(function("greeting", 4))),
         )
 
-        val result = Edit(files, intelligence)(listOf(Delete(path, "make")))
+        val result = Edit(files, intelligence, WriteCalls())(listOf(Delete(path, "make")))
 
         intelligence.assertOneSessionClosedEverything()
         assertEquals(listOf(root.resolve(path) to setOf("b.getValue")), intelligence.unusedAsked)
@@ -418,7 +418,7 @@ class EditImportsTest {
         val files = FakeFileStore(root, mapOf(path to pairSource, other to pairSource))
         val intelligence = FakeCodeIntelligence(symbolsByText = pairTexts, unusedByText = mapOf(pairAfterDelete to setOf("c.C2")))
 
-        val result = Edit(files, intelligence, validationTimeout = 7.seconds)(listOf(Delete(path, "make"), Delete(other, "make")))
+        val result = Edit(files, intelligence, WriteCalls(), validationTimeout = 7.seconds)(listOf(Delete(path, "make"), Delete(other, "make")))
 
         intelligence.assertOneSessionClosedEverything()
         assertEquals(listOf(listOf("c.C2"), listOf("c.C2")), assertIs<EditResult.Written>(result, "$result").files.map { it.importsRemoved })

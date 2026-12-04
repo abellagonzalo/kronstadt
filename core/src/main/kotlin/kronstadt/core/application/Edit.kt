@@ -99,10 +99,11 @@ public data class Create(
 public class Edit(
     private val files: FileStore,
     private val intelligence: CodeIntelligence,
+    /** The one instance every write call of this Kronstadt instance shares: it runs them one at a time and keeps the Rejected Edit. */
+    private val writeCalls: WriteCalls,
     private val readinessTimeout: Duration = Readiness.DEFAULT_TIMEOUT,
     /** One budget for all of Validation's diagnostics: before and after the Edit, across every touched file. */
     private val validationTimeout: Duration = Validation.DEFAULT_TIMEOUT,
-    private val writeCalls: WriteCalls = WriteCalls(),
     /** The budget for looking for Collateral Errors once Validation passed; running out of it never fails the Edit. */
     private val collateralTimeout: Duration = validationTimeout,
 ) {
@@ -120,14 +121,8 @@ public class Edit(
      * settles what [writeCalls] keeps of the Rejected Edit (see [Settlement]).
      */
     public suspend operator fun invoke(operations: List<Operation>, amend: String? = null): EditResult = writeCalls.edit(amend) { rejected ->
-        if (rejected == null) return@edit apply(emptyList(), operations, emptyMap())
-        changedSince(rejected.bases)?.let { return@edit Settled(EditResult.WriteBackFailed(WriteBackFailure.ChangedOnDisk(it)), Settlement.Drop) }
-        apply(rejected.operations, operations, rejected.bases)
+        if (rejected == null) apply(emptyList(), operations, emptyMap()) else apply(rejected.operations, operations, rejected.bases)
     }
-
-    /** The first of [bases]' files whose content hash on disk is no longer its base's (or that now exists, for a null one), as shown. */
-    private suspend fun changedSince(bases: Map<Path, ContentHash?>): String? =
-        bases.entries.firstOrNull { (file, hash) -> files.readHashed(file)?.hash != hash }?.let { files.display(it.key) }
 
     /**
      * Applies [kept], the Operations of a Rejected Edit read at [bases], then [operations], as one Edit; indexes in its
@@ -162,7 +157,8 @@ public class Edit(
         val readiness = intelligence.awaitReady(readinessTimeout)
         if (readiness is Readiness.NotReady) return Settled(EditResult.NotReady(readiness), Settlement.Restore)
         return intelligence.session { session ->
-            val shadow = ShadowWorkspace(files, session, resolver, validationTimeout)
+            // Pinned at the Rejected Edit's bases: a file changed on disk since it read them fails the amend.
+            val shadow = ShadowWorkspace(files, session, resolver, validationTimeout, pinned = bases)
             val listed = mutableMapOf<Path, MutableSet<ImportDirective>>()
             combined.zip(paths).forEachIndexed { index, (operation, parsed) ->
                 when (val applied = apply(shadow, operation, parsed)) {
@@ -170,30 +166,26 @@ public class Edit(
                         addImports(shadow, applied.file, imports[index])
                         listed.getOrPut(applied.file) { mutableSetOf() } += imports[index]
                     }
-                    is Applied.Failed -> return@session failed(index, applied.failure)
+                    is Applied.Failed -> return@session shadow.changedOnDisk?.let(::changedOnDisk) ?: failed(index, applied.failure)
                 }
             }
-            // A file can change on disk between an amend's check and its replay reading it: the Edit is based on the first read.
-            val read = shadow.baseHashes()
-            bases.entries.firstOrNull { (file, hash) -> file in read && read[file] != hash }
-                ?.let { return@session Settled(EditResult.WriteBackFailed(WriteBackFailure.ChangedOnDisk(files.display(it.key))), Settlement.Drop) }
-            val cleanup = shadow.removeImportsMadeUnused(validationTimeout, referredIsUsed = true) { file, imports -> imports - listed[file].orEmpty() }
-            val removed = cleanup.removed.mapKeys { files.display(it.key) }
-            val unchecked = cleanup.unchecked.mapKeys { files.display(it.key) }
-            when (val validated = shadow.validate()) {
-                is ShadowWorkspace.Validated.Passed -> {
-                    val collateral = shadow.collateralErrors(collateralTimeout)
-                    val written = shadow.writeBack()?.let { EditResult.WriteBackFailed(it) }
-                        ?: EditResult.Written(validated.files.map { it.copy(importsRemoved = removed[it.file].orEmpty(), importsUnchecked = unchecked[it.file].orEmpty()) }, collateral)
-                    Settled(written, Settlement.Drop)
-                }
-                is ShadowWorkspace.Validated.Failed -> when (val failure = validated.failure) {
-                    is ValidationFailure.Rejected -> Settled(EditResult.ValidationFailed(failure), Settlement.Keep(combined, read))
-                    ValidationFailure.TimedOut -> Settled(EditResult.ValidationFailed(failure), Settlement.Drop)
-                }
+            // An import an Operation lists stays, even if the Edit made it unused.
+            val policy = ShadowWorkspace.Policy(eligible = { file, imports -> imports - listed[file].orEmpty() }, referredIsUsed = true, collateralTimeout = collateralTimeout)
+            when (val finished = shadow.finish(policy)) {
+                is ShadowWorkspace.Finished.Written -> Settled(
+                    EditResult.Written(finished.files, checkNotNull(finished.collateral) { "an Edit always looks for Collateral Errors" }),
+                    Settlement.Drop,
+                )
+                is ShadowWorkspace.Finished.Rejected -> Settled(EditResult.ValidationFailed(finished.failure), Settlement.Keep(combined, finished.bases))
+                ShadowWorkspace.Finished.TimedOut -> Settled(EditResult.ValidationFailed(ValidationFailure.TimedOut), Settlement.Drop)
+                is ShadowWorkspace.Finished.WriteBackFailed -> Settled(EditResult.WriteBackFailed(finished.failure), Settlement.Drop)
+                is ShadowWorkspace.Finished.ChangedOnDisk -> changedOnDisk(finished.file)
             }
         }
     }
+
+    /** An amend refused because [file], which the Rejected Edit read, changed on disk since: the Rejected Edit no longer holds, so it is dropped. */
+    private fun changedOnDisk(file: String) = Settled(EditResult.WriteBackFailed(WriteBackFailure.ChangedOnDisk(file)), Settlement.Drop)
 
     private sealed interface Applied {
         /** Applied to [file]. */

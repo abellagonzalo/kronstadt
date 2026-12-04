@@ -9,6 +9,7 @@ import kronstadt.core.application.FindUsagesResult
 import kronstadt.core.application.UsageLine
 import kronstadt.core.application.UsagesInFile
 import kronstadt.core.application.UsagesInSymbol
+import kronstadt.core.application.WriteCalls
 import kronstadt.core.application.RenameResult
 import kronstadt.core.application.RenameSymbol
 import kronstadt.core.application.RenamedFile
@@ -64,7 +65,7 @@ class CreatedFileUsagesContractTest {
             FindUsages(files, lsp)("topLevelVal"),
         )
 
-        val renamed = RenameSymbol(files, lsp)("topLevelVal", "renamedVal")
+        val renamed = RenameSymbol(files, lsp, WriteCalls())("topLevelVal", "renamedVal")
 
         assertEquals(
             RenameResult.Renamed("renamedVal", listOf(RenamedFile(MUTABILITY, usages = 0), RenamedFile(created, usages = 1))),
@@ -84,7 +85,7 @@ class CreatedFileUsagesContractTest {
             FindUsages(files, lsp)("topLevelVar"),
         )
 
-        val renamed = RenameSymbol(files, lsp)("topLevelVar", "renamedVar")
+        val renamed = RenameSymbol(files, lsp, WriteCalls())("topLevelVar", "renamedVar")
 
         assertEquals(
             RenameResult.Renamed(
@@ -100,7 +101,7 @@ class CreatedFileUsagesContractTest {
     }
 
     private suspend fun create(file: String, text: String) {
-        val result = Edit(files, lsp)(Create(file, text))
+        val result = Edit(files, lsp, WriteCalls())(Create(file, text))
         assertIs<EditResult.Written>(result, "$result")
     }
 

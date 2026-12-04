@@ -39,6 +39,7 @@ import kronstadt.core.application.RenameSymbol
 import kronstadt.core.application.RenamedFile
 import kronstadt.core.application.Replace
 import kronstadt.core.application.ValidationFailure
+import kronstadt.core.application.WriteCalls
 import kronstadt.core.domain.CodeSymbol
 import kronstadt.core.domain.FileChange
 import kronstadt.core.domain.ImportUsage
@@ -538,7 +539,7 @@ class KotlinLspContractTest {
         val path = "src/main/kotlin/fixture/alpha/Shape.kt"
         val before = Files.readString(project.resolve(path))
 
-        val result = Edit(files, lsp)(Replace(path, "Shape", "class Shape(val sides: Int) {\n    fun name(): Int = \"x\"\n}"))
+        val result = Edit(files, lsp, WriteCalls())(Replace(path, "Shape", "class Shape(val sides: Int) {\n    fun name(): Int = \"x\"\n}"))
 
         val problem = assertIs<ValidationFailure.Rejected>(assertIs<EditResult.ValidationFailed>(result, "$result").failure).newErrors.single()
         assertEquals(Problem(path, "name", 4, problem.message, "fun name(): Int = \"x\""), problem)
@@ -567,7 +568,7 @@ class KotlinLspContractTest {
         """.trimMargin()
         val call = uses.lines().single { "area(3.0, 4.0)" in it }.trim()
 
-        val result = Edit(files, lsp)(
+        val result = Edit(files, lsp, WriteCalls())(
             listOf(
                 Replace(shapes, "/area", "fun area(width: Double, height: Double, depth: Double): Area = width * height * depth"),
                 Replace(definitions, "Definitions/uses", uses),
@@ -587,7 +588,7 @@ class KotlinLspContractTest {
     fun `kt_edit writes a valid replace back, and kt_find_symbol sees it right away`() = runBlocking<Unit> {
         val path = "src/main/kotlin/fixture/alpha/Shape.kt"
 
-        val result = Edit(files, lsp)(Replace(path, "Shape", "/** Renamed. */\nclass Polygon(val sides: Int)"))
+        val result = Edit(files, lsp, WriteCalls())(Replace(path, "Shape", "/** Renamed. */\nclass Polygon(val sides: Int)"))
 
         val written = assertIs<EditResult.Written>(result, "$result").files.single()
         assertEquals(listOf(EditedSymbol("Polygon", 3, 4)), written.symbols)
@@ -609,10 +610,10 @@ class KotlinLspContractTest {
         val old = "    val second: String?,\n) {"
         val new = "    val second: String?,\n    val third: String? = null,\n) {"
 
-        val refused = assertIs<EditResult.OperationFailed>(Edit(files, lsp)(EditIn(path, "Checked/constructor", old, new)))
+        val refused = assertIs<EditResult.OperationFailed>(Edit(files, lsp, WriteCalls())(EditIn(path, "Checked/constructor", old, new)))
         assertIs<LookupFailure.SharedLine>(assertIs<OperationFailure.LookupFailed>(refused.failure).failure)
 
-        val result = Edit(files, lsp)(EditIn(path, null, old, new))
+        val result = Edit(files, lsp, WriteCalls())(EditIn(path, null, old, new))
 
         val written = assertIs<EditResult.Written>(result, "$result").files.single()
         assertEquals(listOf("Checked"), written.symbols.map { it.path })
@@ -757,11 +758,11 @@ class KotlinLspContractTest {
         val before = Files.readString(project.resolve(path))
         val code = "fun timeout(): Duration = Duration.ZERO"
 
-        val without = Edit(files, lsp)(InsertAfter(path, "Polygon", code))
+        val without = Edit(files, lsp, WriteCalls())(InsertAfter(path, "Polygon", code))
         assertIs<ValidationFailure.Rejected>(assertIs<EditResult.ValidationFailed>(without, "$without").failure)
         assertEquals(before, Files.readString(project.resolve(path)))
 
-        val result = Edit(files, lsp)(InsertAfter(path, "Polygon", code, imports = listOf("kotlin.time.Duration")))
+        val result = Edit(files, lsp, WriteCalls())(InsertAfter(path, "Polygon", code, imports = listOf("kotlin.time.Duration")))
 
         val written = assertIs<EditResult.Written>(result, "$result").files.single()
         assertEquals(listOf(EditedSymbol("timeout", 8, 8)), written.symbols)
@@ -801,7 +802,7 @@ class KotlinLspContractTest {
     fun `kt_edit removes the imports a delete made unused, and the file still validates`() = runBlocking<Unit> {
         val path = "src/main/kotlin/fixture/alpha/Shape.kt"
 
-        val result = Edit(files, lsp)(Delete(path, "timeout"))
+        val result = Edit(files, lsp, WriteCalls())(Delete(path, "timeout"))
 
         val written = assertIs<EditResult.Written>(result, "$result").files.single()
         assertEquals(listOf("kotlin.time.Duration"), written.importsRemoved)
@@ -868,7 +869,7 @@ class KotlinLspContractTest {
         Files.writeString(project.resolve(check), "$clean\n$broken\n")
         val checkErrors = listOf(Problem(check, "broken", 11, "Return type mismatch: expected 'Int', actual 'String'.", broken))
 
-        val parse = RenameSymbol(files, lsp)("Calculator/parse(String)", "parseText")
+        val parse = RenameSymbol(files, lsp, WriteCalls())("Calculator/parse(String)", "parseText")
 
         assertEquals(
             RenameResult.Renamed(
@@ -880,7 +881,7 @@ class KotlinLspContractTest {
         assertTrue(Files.readString(project.resolve(shapes)).contains("fun parseText(text: String): Int"))
         assertTrue(Files.readString(project.resolve(check)).contains("Calculator(\"c\").parseText(\"2\")"))
 
-        val shape = RenameSymbol(files, lsp)("fixture.beta/Shape", "Polygon")
+        val shape = RenameSymbol(files, lsp, WriteCalls())("fixture.beta/Shape", "Polygon")
 
         val moved = "src/main/kotlin/fixture/beta/Polygon.kt"
         assertEquals(
@@ -983,7 +984,7 @@ class KotlinLspContractTest {
         Files.createDirectories(file.parent)
         Files.writeString(file, streams)
         try {
-            val failure = Edit(files, lsp)(Delete(streamsPath, "failure"))
+            val failure = Edit(files, lsp, WriteCalls())(Delete(streamsPath, "failure"))
 
             val written = assertIs<EditResult.Written>(failure, "$failure").files.single()
             assertEquals(listOf("java.io.IOException"), written.importsRemoved)
@@ -991,7 +992,7 @@ class KotlinLspContractTest {
             assertEquals(withoutFailure, Files.readString(file))
 
             // Still 5 java.io names used after it, so organize-imports answers a star again; the listed Closeable stays.
-            val closeable = Edit(files, lsp)(Delete(streamsPath, "closeable", imports = listOf("java.io.Closeable")))
+            val closeable = Edit(files, lsp, WriteCalls())(Delete(streamsPath, "closeable", imports = listOf("java.io.Closeable")))
 
             assertEquals(emptyList(), assertIs<EditResult.Written>(closeable, "$closeable").files.single().importsRemoved)
             assertEquals(withoutFailure.replace("\n\nfun closeable(): Closeable? = null\n", "\n"), Files.readString(file))
@@ -1033,7 +1034,7 @@ private val symCheckPath = "src/test/kotlin/fixture/SymCheck.kt"
             "$checkEdits",
         )
 
-        val result = RenameSymbol(files, lsp)("Sym/signature", "parameterTypes", file = symPath)
+        val result = RenameSymbol(files, lsp, WriteCalls())("Sym/signature", "parameterTypes", file = symPath)
 
         assertEquals(
             RenameResult.Renamed(
@@ -1069,7 +1070,7 @@ private val symCheckPath = "src/test/kotlin/fixture/SymCheck.kt"
                 while (useErrors().isNotEmpty()) delay(100.milliseconds)
             }
 
-            assertIs<EditResult.Written>(Edit(files, lsp)(Replace(answerPath, "answer", "fun answer(): Int = 42")))
+            assertIs<EditResult.Written>(Edit(files, lsp, WriteCalls())(Replace(answerPath, "answer", "fun answer(): Int = 42")))
             Files.writeString(answerFile, "package fixture.delta\n\nfun answer(): String = \"42\"\n")
 
             // No session touches Answer.kt in between: the next one, about UseAnswer.kt only, already sees the new signature.
@@ -1095,7 +1096,7 @@ private val symCheckPath = "src/test/kotlin/fixture/SymCheck.kt"
             "fun use(thing: Thing): String = thing.info() + thing.describe()\n"
         try {
             // Created through kt_edit, so kotlin-lsp knows them right away (#92).
-            val created = Edit(files, lsp)(
+            val created = Edit(files, lsp, WriteCalls())(
                 listOf(Create(thingPath, thing), Create("src/main/kotlin/fixture/epsilon/ext/Describe.kt", describe), Create(usePath, use)),
             )
             assertIs<EditResult.Written>(created, "$created")
@@ -1120,7 +1121,7 @@ private val symCheckPath = "src/test/kotlin/fixture/SymCheck.kt"
             )
             assertTrue(renaming.isNotEmpty() && renaming.all { it.range.start.line == importLine + 2 && it.range.end.line == importLine + 2 }, "$useEdits")
 
-            val result = RenameSymbol(files, lsp)("Thing/info", "describe", file = thingPath)
+            val result = RenameSymbol(files, lsp, WriteCalls())("Thing/info", "describe", file = thingPath)
 
             // One Usage, the call; neither the import kotlin-lsp removed nor its blank line counts. Kronstadt puts the import
             // back, then removes it as made unused, since organize-imports sees Thing.kt renamed too (#138).
@@ -1159,10 +1160,10 @@ private val symCheckPath = "src/test/kotlin/fixture/SymCheck.kt"
         val bar = "package fixture.zeta\n\nimport java.nio.file.Path\n\nfun logOf(dir: Path): Path = dir.resolveSibling(\"x.log\")\n"
         try {
             // Created through kt_edit, so kotlin-lsp knows it right away (#92).
-            val created = Edit(files, lsp)(Create(fooPath, foo))
+            val created = Edit(files, lsp, WriteCalls())(Create(fooPath, foo))
             assertIs<EditResult.Written>(created, "$created")
 
-            val result = Edit(files, lsp)(listOf(Replace(fooPath, "Foo", newFoo), Create(barPath, bar)))
+            val result = Edit(files, lsp, WriteCalls())(listOf(Replace(fooPath, "Foo", newFoo), Create(barPath, bar)))
 
             val written = assertIs<EditResult.Written>(result, "$result").files
             assertEquals(listOf(fooPath, barPath), written.map { it.file })
@@ -1222,7 +1223,7 @@ private val symCheckPath = "src/test/kotlin/fixture/SymCheck.kt"
         Files.createDirectories(file.parent)
         Files.writeString(file, broken)
         try {
-            val result = Edit(files, lsp)(
+            val result = Edit(files, lsp, WriteCalls())(
                 listOf(
                     EditIn(brokenPath, "Foo/doSomething", "missing(p)", "p.fileName"),
                     InsertAfter(brokenPath, "Foo", "fun d(): Duration = Duration.ZERO", imports = listOf("kotlin.time.Duration")),

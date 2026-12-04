@@ -6,6 +6,7 @@ import kronstadt.core.application.FindUsagesResult
 import kronstadt.core.application.UsageLine
 import kronstadt.core.application.UsagesInFile
 import kronstadt.core.application.UsagesInSymbol
+import kronstadt.core.application.WriteCalls
 import kronstadt.core.application.RenameResult
 import kronstadt.core.application.RenameSymbol
 import kronstadt.core.application.RenamedFile
@@ -108,7 +109,7 @@ class BacktickedNameContractTest {
     @Test
     @Order(5)
     fun `kt_rename_symbol renames a backticked function to another backticked name, and its Usages follow`() = runBlocking<Unit> {
-        val renamed = RenameSymbol(files, lsp)("`backticked name`", "`other name`")
+        val renamed = RenameSymbol(files, lsp, WriteCalls())("`backticked name`", "`other name`")
 
         assertEquals(
             RenameResult.Renamed("`other name`", listOf(RenamedFile(SPANS, usages = 0), RenamedFile(USAGES, usages = 2))),
@@ -121,7 +122,7 @@ class BacktickedNameContractTest {
     @Test
     @Order(6)
     fun `kt_rename_symbol renames a backticked function to a plain name, and its Usages follow`() = runBlocking<Unit> {
-        val renamed = RenameSymbol(files, lsp)("`other name`", "plain")
+        val renamed = RenameSymbol(files, lsp, WriteCalls())("`other name`", "plain")
 
         assertEquals(
             RenameResult.Renamed("plain", listOf(RenamedFile(SPANS, usages = 0), RenamedFile(USAGES, usages = 2))),

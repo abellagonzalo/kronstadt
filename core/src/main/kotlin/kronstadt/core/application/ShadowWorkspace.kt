@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import kronstadt.core.domain.Diagnostic
 import kronstadt.core.domain.FileLayout
+import kronstadt.core.domain.ImportDirective
 import kronstadt.core.domain.Position
 import kronstadt.core.domain.PreferredOverFunctions
 import kronstadt.core.domain.Severity
@@ -17,6 +18,7 @@ import kronstadt.core.domain.packageName
 import kronstadt.core.port.AnalysisSession
 import kronstadt.core.port.ContentHash
 import kronstadt.core.port.FileStore
+import kronstadt.core.port.HashedDocument
 import kronstadt.core.port.WriteResult
 import java.nio.file.Path
 import kotlin.time.Duration
@@ -38,6 +40,11 @@ internal class ShadowWorkspace(
     private val resolver: SymbolResolver,
     /** One budget for all of Validation's diagnostics: base and current text, across every touched file. */
     private val validationTimeout: Duration,
+    /**
+     * The content hash each of these files must still have on disk, null for one that must still be absent: those an
+     * amended Rejected Edit read. One that differs fails the Edit as [Finished.ChangedOnDisk] (see [changedOnDisk]).
+     */
+    private val pinned: Map<Path, ContentHash?> = emptyMap(),
 ) : DocumentSource {
     /**
      * A touched file: its [base] as read from disk with the [baseHash] Write-back checks, its [current] text and the line
@@ -70,7 +77,26 @@ internal class ShadowWorkspace(
         touched.filterValues { it.isChanged }.map { (file, it) -> ChangedFile(file, it.base, it.current, it.isCreated) }
 
     private suspend fun touch(file: Path): Touched? =
-        touched[file] ?: files.readHashed(file)?.let { Touched(it.document, it.hash).also { touched[file] = it } }
+        touched[file] ?: readHashed(file)?.let { Touched(it.document, it.hash).also { touched[file] = it } }
+
+    /** The pinned files read so far, whether or not they were found changed. */
+    private val pinsRead = mutableSetOf<Path>()
+
+    /** The first pinned file read with another hash than its pinned one, or that exists while pinned as absent. */
+    private var changedPin: Path? = null
+
+    /** [file] as on disk, checked against its pinned hash on its first read. */
+    private suspend fun readHashed(file: Path): HashedDocument? {
+        val read = files.readHashed(file)
+        if (file in pinned && pinsRead.add(file) && read?.hash != pinned[file] && changedPin == null) changedPin = file
+        return read
+    }
+
+    /**
+     * The first pinned file found changed on disk so far, as shown; null if none was. An Operation that failed after one
+     * was failed by it, since the Edit it amends was read before.
+     */
+    val changedOnDisk: String? get() = changedPin?.let(files::display)
 
     /** Why [create] made no file. */
     enum class NotCreated {
@@ -87,7 +113,7 @@ internal class ShadowWorkspace(
      */
     suspend fun create(file: Path, lines: List<String>): NotCreated? {
         if (file in touched) return NotCreated.IN_EDIT
-        if (files.readHashed(file) != null) return NotCreated.ON_DISK
+        if (readHashed(file) != null) return NotCreated.ON_DISK
         touched[file] = Touched(TextDocument(""), baseHash = null)
         replaceLines(file, 0..0, lines)
         return null
@@ -109,7 +135,7 @@ internal class ShadowWorkspace(
         analysedTexts[file to document.text] ?: analyse(file, document)
 
     /** The Edit's Collateral Errors, once Validation passed and before Write-back (see [CollateralCheck]), within [timeout]. */
-    suspend fun collateralErrors(timeout: Duration): CollateralErrors {
+    private suspend fun collateralErrors(timeout: Duration): CollateralErrors {
         return CollateralCheck(files, states, ::analysedAs, timeout).run(changedFiles())
     }
 
@@ -198,12 +224,6 @@ internal class ShadowWorkspace(
 
     /** [file]'s current text, loading it from disk on first touch; null if there's no such file. */
     suspend fun current(file: Path): TextDocument? = touch(file)?.current
-
-    /** Each file the Edit changed so far, with its text as read from disk. */
-    fun editedBases(): Map<Path, TextDocument> = touched.filterValues { it.isChanged }.mapValues { it.value.base }
-
-    /** The content hash of each file the Edit touched so far, as read from disk; null for one it creates. */
-    fun baseHashes(): Map<Path, ContentHash?> = touched.mapValues { it.value.baseHash }
 
     /** Resolves [parsed] against [file]'s current text, loading the file from disk on first touch. */
     private suspend fun resolve(file: Path, parsed: ParsedLookup): Located {
@@ -298,7 +318,65 @@ internal class ShadowWorkspace(
         return true
     }
 
-    sealed interface Validated {
+    /** How [finish] treats the change: which imports its cleanup may remove, how Validation reads base messages, and whether to look for Collateral Errors. */
+    class Policy(
+        /** Of a file's base imports, those the cleanup may remove if the change made them unused (see [removeImportsMadeUnused]). */
+        val eligible: (file: Path, imports: Set<ImportDirective>) -> Set<ImportDirective>,
+        /** Whether an import whose name the current code still refers to counts as used without asking (see [removeImportsMadeUnused]). */
+        val referredIsUsed: Boolean,
+        /** The budget for looking for Collateral Errors once Validation passed; null not to look. Running out of it never fails the change. */
+        val collateralTimeout: Duration? = null,
+        /** Rewrites a base diagnostic's message as it would read after the change (see [validate]). */
+        val inBase: (String) -> String = { it },
+    )
+
+    /** What [finish] made of the change. */
+    sealed interface Finished {
+        /**
+         * Every edited file was written: what each looks like now, with the imports the cleanup removed from it and those it
+         * kept unchecked, in the order the change touched them, and its [collateral] errors if [Policy.collateralTimeout] asked.
+         */
+        data class Written(val files: List<EditedFile>, val collateral: CollateralErrors?) : Finished
+
+        /** Validation found new errors, so nothing was written; [bases] are the content hashes of every file read, null for a created one. */
+        data class Rejected(val failure: ValidationFailure.Rejected, val bases: Map<Path, ContentHash?>) : Finished
+
+        /** Validation's diagnostics took longer than its timeout; nothing was written. */
+        data object TimedOut : Finished
+
+        /** Write-back didn't write every file. */
+        data class WriteBackFailed(val failure: WriteBackFailure) : Finished
+
+        /** Pinned [file] changed on disk since the Edit it amends read it; nothing was written. */
+        data class ChangedOnDisk(val file: String) : Finished
+    }
+
+    /**
+     * Finishes the change, once its Operations are applied: checks that no pinned file changed on disk, the ones it never
+     * read included; removes the imports it made unused ([Policy.eligible], [Policy.referredIsUsed]); validates every edited
+     * file, as cleaned ([Policy.inBase]); then, only if Validation passed, looks for Collateral Errors if the [policy] asks
+     * and writes every edited file back.
+     */
+    suspend fun finish(policy: Policy): Finished {
+        for (file in pinned.keys - pinsRead) readHashed(file)
+        changedOnDisk?.let { return Finished.ChangedOnDisk(it) }
+        val cleanup = removeImportsMadeUnused(states, changedFiles(), ::replaceLines, validationTimeout, policy.referredIsUsed, policy.eligible)
+        val removed = cleanup.removed.mapKeys { files.display(it.key) }
+        val unchecked = cleanup.unchecked.mapKeys { files.display(it.key) }
+        val passed = when (val validated = validate(policy.inBase)) {
+            is Validated.Passed -> validated
+            is Validated.Failed -> return when (val failure = validated.failure) {
+                is ValidationFailure.Rejected -> Finished.Rejected(failure, touched.mapValues { it.value.baseHash })
+                ValidationFailure.TimedOut -> Finished.TimedOut
+            }
+        }
+        val collateral = policy.collateralTimeout?.let { collateralErrors(it) }
+        writeBack()?.let { return Finished.WriteBackFailed(it) }
+        val written = passed.files.map { it.copy(importsRemoved = removed[it.file].orEmpty(), importsUnchecked = unchecked[it.file].orEmpty()) }
+        return Finished.Written(written, collateral)
+    }
+
+    private sealed interface Validated {
         /** No errors were introduced; what each touched file looks like now, in the order the Edit touched them. */
         data class Passed(val files: List<EditedFile>) : Validated
         data class Failed(val failure: ValidationFailure) : Validated
@@ -312,7 +390,7 @@ internal class ShadowWorkspace(
      * message that merely quotes the change isn't taken for a new error. Diagnostics the build never reports (see
      * [Validation.isSpurious]) are left out of both. All diagnostics share one [validationTimeout].
      */
-    suspend fun validate(inBase: (String) -> String = { it }): Validated {
+    private suspend fun validate(inBase: (String) -> String): Validated {
         val edited = touched.filterValues { it.isChanged }.entries.toList()
         val pulled = withTimeoutOrNull(validationTimeout) {
             // A created file had no errors before the Edit.
@@ -372,7 +450,7 @@ internal class ShadowWorkspace(
      * then the code intelligence is told each file written in place is saved. Null once every file is written. A write
      * that fails after others succeeded leaves those on disk (ADR 0003, Consequences); one that fails first throws.
      */
-    suspend fun writeBack(): WriteBackFailure? {
+    private suspend fun writeBack(): WriteBackFailure? {
         val edited = touched.filterValues { it.isChanged }
         for ((file, it) in edited) {
             // A created file has no base hash, so this also checks that it is still absent.

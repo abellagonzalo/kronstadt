@@ -5,6 +5,7 @@ import kronstadt.core.application.Create
 import kronstadt.core.application.Edit
 import kronstadt.core.application.EditResult
 import kronstadt.core.application.ValidationFailure
+import kronstadt.core.application.WriteCalls
 import kronstadt.core.domain.Severity
 import kronstadt.core.domain.TextDocument
 import kronstadt.workspace.LocalFileStore
@@ -115,7 +116,7 @@ class UnsavedFileContractTest {
     @Test
     @Order(8)
     fun `kt_edit rejects a created file that doesn't compile, creating no directory`() = runBlocking {
-        val result = Edit(LocalFileStore(project), lsp)(Create("src/main/kotlin/fixture/made/Broken.kt", "package fixture.made\n\nval broken: Int = \"x\"\n"))
+        val result = Edit(LocalFileStore(project), lsp, WriteCalls())(Create("src/main/kotlin/fixture/made/Broken.kt", "package fixture.made\n\nval broken: Int = \"x\"\n"))
 
         val errors = assertIs<ValidationFailure.Rejected>(assertIs<EditResult.ValidationFailed>(result, "$result").failure).newErrors
         assertEquals(listOf(3), errors.map { it.line }, "$errors")
@@ -125,7 +126,7 @@ class UnsavedFileContractTest {
     @Test
     @Order(9)
     fun `kt_edit creates a main class and a test that uses it in one Edit`() = runBlocking {
-        val result = Edit(LocalFileStore(project), lsp)(
+        val result = Edit(LocalFileStore(project), lsp, WriteCalls())(
             listOf(
                 Create("src/main/kotlin/fixture/made/Greeter.kt", GREETER.replace("fixture.created", "fixture.made")),
                 Create("src/test/kotlin/fixture/made/GreeterCheck.kt", "package fixture.made\n\nfun greets(): Boolean = Greeter().greet() == \"hello\"\n"),

@@ -14,7 +14,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * An Edit that amends the last Rejected Edit with only the Operations that fix it: the combined Edit applied, re-checked
- * against the disk and validated. What each outcome keeps of the Rejected Edit is [WriteCallsTest]'s.
+ * against the disk and validated. What each outcome keeps of the Rejected Edit is [WriteCallsTest]'s; how a file changed
+ * on disk is found is [ShadowWorkspaceTest]'s.
  */
 class EditAmendTest {
     private val root = Path.of("/project")
@@ -96,18 +97,15 @@ class EditAmendTest {
     }
 
     @Test
-    fun `an amend after a file the Edit creates appeared on disk is refused, and nothing is written`() = runTest {
-        val created = "src/B.kt"
-        val code = "package a\n\nfun later() = Duration.ZERO\n"
-        val creating = Edit(files, FakeCodeIntelligence(diagnosticsByText = mapOf(code to listOf(unresolved(2)))), writeCalls = calls)
-        assertIs<EditResult.ValidationFailed>(creating(listOf(Create(created, code))))
-        files.writeOutside(created, "package a\n")
+    fun `an amend whose Rejected Edit no longer applies because its file changed on disk is refused as changed, and drops it`() = runTest {
+        edit(listOf(useDuration))
+        files.writeOutside(path, "package a\n\nfun greet() = 2\n")
 
-        val result = creating(listOf(EditIn(created, null, "package a\n", "package a\n\nimport kotlin.time.Duration\n")), amend = "e1")
+        val result = edit(listOf(importDuration), amend = "e1")
 
-        assertEquals(EditResult.WriteBackFailed(WriteBackFailure.ChangedOnDisk(created)), result)
-        assertEquals("package a\n", files.content(created))
+        assertEquals(EditResult.WriteBackFailed(WriteBackFailure.ChangedOnDisk(path)), result)
         assertEquals(emptyList(), files.written)
+        assertEquals(EditResult.NoRejectedEdit("e1"), edit(listOf(importDuration), amend = "e1"))
     }
 
     @Test

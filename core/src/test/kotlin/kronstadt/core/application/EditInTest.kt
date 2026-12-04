@@ -45,7 +45,7 @@ class EditInTest {
     private suspend fun run(texts: Map<String, List<CodeSymbol>>, vararg operations: Operation): Pair<EditResult, FakeFileStore> {
         val files = FakeFileStore(root, mapOf(path to source))
         val intelligence = FakeCodeIntelligence(documentSymbols = symbols, symbolsByText = texts)
-        val result = Edit(files, intelligence)(operations.toList())
+        val result = Edit(files, intelligence, WriteCalls())(operations.toList())
         intelligence.assertOneSessionClosedEverything()
         return result to files
     }
@@ -111,7 +111,7 @@ class EditInTest {
         val files = FakeFileStore(root, mapOf(path to file))
         val intelligence = FakeCodeIntelligence(documentSymbols = box)
 
-        val result = Edit(files, intelligence)(listOf(EditIn(path, null, old = "return 1", new = "return 2")))
+        val result = Edit(files, intelligence, WriteCalls())(listOf(EditIn(path, null, old = "return 1", new = "return 2")))
 
         intelligence.assertOneSessionClosedEverything()
         assertEquals(expected, files.content(path))
@@ -245,8 +245,8 @@ class EditInTest {
             documentSymbols = listOf(CodeSymbol("Tools", SymbolKind.CLASS, range(0, 0, 5, 1), range(0, 6, 0, 11), listOf(property, function))),
         )
 
-        val bare = Edit(files, intelligence)(listOf(EditIn(path, "edit", old = "return n", new = "return 0")))
-        val signed = Edit(files, intelligence)(listOf(EditIn(path, "edit(Int)", old = "val edit", new = "")))
+        val bare = Edit(files, intelligence, WriteCalls())(listOf(EditIn(path, "edit", old = "return n", new = "return 0")))
+        val signed = Edit(files, intelligence, WriteCalls())(listOf(EditIn(path, "edit(Int)", old = "val edit", new = "")))
 
         assertEquals(
             EditResult.OperationFailed(
@@ -266,7 +266,7 @@ class EditInTest {
     private suspend fun runCrlf(crlf: String, texts: Map<String, List<CodeSymbol>>, operation: Operation): Pair<EditResult, FakeFileStore> {
         val files = FakeFileStore(root, mapOf(path to crlf))
         val intelligence = FakeCodeIntelligence(symbolsByText = texts)
-        val result = Edit(files, intelligence)(operation)
+        val result = Edit(files, intelligence, WriteCalls())(operation)
     intelligence.assertOneSessionClosedEverything()
     return result to files
     }

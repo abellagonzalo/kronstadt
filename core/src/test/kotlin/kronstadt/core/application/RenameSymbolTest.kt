@@ -74,7 +74,7 @@ class RenameSymbolTest {
         val files = files()
         val intelligence = intelligence()
 
-        val result = RenameSymbol(files, intelligence)("Greeter/greet", "hello")
+        val result = RenameSymbol(files, intelligence, WriteCalls())("Greeter/greet", "hello")
 
         assertEquals(greeting.replace("greet()", "hello()"), files.content(greeterPath))
         assertEquals(main.replace("greet()", "hello()"), files.content(mainPath))
@@ -121,7 +121,7 @@ class RenameSymbolTest {
         val files = FakeFileStore(root, mapOf(classPath to greeting, mainPath to main))
         val intelligence = classIntelligence()
 
-        val result = RenameSymbol(files, intelligence)("Greeter", "Host", file = classPath)
+        val result = RenameSymbol(files, intelligence, WriteCalls())("Greeter", "Host", file = classPath)
 
         assertEquals(null, files.content(classPath))
         assertEquals(greeting.replace("Greeter", "Host"), files.content("src/a/Host.kt"))
@@ -148,7 +148,7 @@ class RenameSymbolTest {
             renames = mapOf((greeterFile to Position(3, 8)) to ::greetRenamed),
         )
 
-        val result = RenameSymbol(files, intelligence)("Greeter/greet", "hello", file = greeterPath)
+        val result = RenameSymbol(files, intelligence, WriteCalls())("Greeter/greet", "hello", file = greeterPath)
 
         assertEquals("Greeter/hello", assertIs<RenameResult.Renamed>(result, "$result").newPath)
     }
@@ -157,7 +157,7 @@ class RenameSymbolTest {
     fun `a file rename onto an existing file is refused, and nothing is written`() = runTest {
         val files = FakeFileStore(root, mapOf(classPath to greeting, mainPath to main, "src/a/Host.kt" to "package a\n"))
 
-        val result = RenameSymbol(files, classIntelligence())("Greeter", "Host", file = classPath)
+        val result = RenameSymbol(files, classIntelligence(), WriteCalls())("Greeter", "Host", file = classPath)
 
         assertEquals(RenameResult.WriteBackFailed(WriteBackFailure.TargetExists(classPath, "src/a/Host.kt")), result)
         assertEquals(emptyList(), files.written)
@@ -196,7 +196,7 @@ class RenameSymbolTest {
             unusedByText = unusedByText,
             undecidedByText = undecidedByText,
         )
-        return Triple(files, RenameSymbol(files, intelligence)("Greeter", "Host", file = classPath), intelligence)
+        return Triple(files, RenameSymbol(files, intelligence, WriteCalls())("Greeter", "Host", file = classPath), intelligence)
     }
 
     @Test
@@ -285,7 +285,7 @@ class RenameSymbolTest {
             renameRefusals = mapOf((greeterFile to Position(3, 8)) to "Cannot rename a library declaration"),
         )
 
-        val result = RenameSymbol(files, intelligence)("Greeter/greet", "hello", file = greeterPath)
+        val result = RenameSymbol(files, intelligence, WriteCalls())("Greeter/greet", "hello", file = greeterPath)
 
         assertEquals(RenameResult.CannotRename("greet", "Cannot rename a library declaration"), result)
         assertEquals(emptyList(), files.written)
@@ -299,7 +299,7 @@ class RenameSymbolTest {
         val box = CodeSymbol("Box", SymbolKind.CLASS, range(2, 0, 4, 1), name(2, 6, 3), listOf(constructor))
         val files = FakeFileStore(root, mapOf("src/a/Box.kt" to source))
 
-        val result = RenameSymbol(files, FakeCodeIntelligence(symbolsByText = mapOf(source to listOf(box))))(
+        val result = RenameSymbol(files, FakeCodeIntelligence(symbolsByText = mapOf(source to listOf(box))), WriteCalls())(
             "Box/constructor()", "make", file = "src/a/Box.kt",
         )
 
@@ -311,7 +311,7 @@ class RenameSymbolTest {
         val intelligence = intelligence()
 
         listOf("", "two words", "1st", "a.b", "`a`b`").forEach { newName ->
-            assertEquals(RenameResult.InvalidName(newName), RenameSymbol(files(), intelligence)("Greeter/greet", newName), newName)
+            assertEquals(RenameResult.InvalidName(newName), RenameSymbol(files(), intelligence, WriteCalls())("Greeter/greet", newName), newName)
         }
         assertEquals(emptyList(), intelligence.sessions)
     }
@@ -327,7 +327,7 @@ class RenameSymbolTest {
             renames = mapOf((greeterFile to Position(3, 8)) to ::renamed),
         )
 
-        val result = RenameSymbol(files, intelligence)("Greeter/greet", "hello", file = greeterPath)
+        val result = RenameSymbol(files, intelligence, WriteCalls())("Greeter/greet", "hello", file = greeterPath)
 
         assertEquals(RenameResult.CannotRename("greet", "it would change /elsewhere/Lib.kt, outside the project"), result)
         assertEquals(emptyList(), files.written)
@@ -344,7 +344,7 @@ class RenameSymbolTest {
             renames = mapOf((greeterFile to Position(3, 8)) to ::greetRenamed),
         )
 
-        val result = RenameSymbol(files, intelligence)("Greeter/greet", "hello", file = greeterPath)
+        val result = RenameSymbol(files, intelligence, WriteCalls())("Greeter/greet", "hello", file = greeterPath)
 
         assertEquals(
             RenameResult.ValidationFailed(ValidationFailure.Rejected(listOf(Problem(mainPath, null, 7, "Overload resolution ambiguity", "Greeter().hello()")))),
@@ -358,7 +358,7 @@ class RenameSymbolTest {
     fun `waits for readiness, and fails with the phase when it doesn't come, writing nothing`() = runTest {
         val files = files()
 
-        val result = RenameSymbol(files, FakeCodeIntelligence(notReadyPhase = "Indexing"), readinessTimeout = 5.seconds)(
+        val result = RenameSymbol(files, FakeCodeIntelligence(notReadyPhase = "Indexing"), WriteCalls(), readinessTimeout = 5.seconds)(
             "Greeter/greet", "hello", file = greeterPath,
         )
 
@@ -368,7 +368,7 @@ class RenameSymbolTest {
 
     @Test
     fun `a Symbol Path that matches nothing fails like a kt_edit Operation's`() = runTest {
-        val result = RenameSymbol(files(), intelligence())("Greeter/gret", "hello", file = greeterPath)
+        val result = RenameSymbol(files(), intelligence(), WriteCalls())("Greeter/gret", "hello", file = greeterPath)
 
         val failure = assertIs<LookupFailure.NotFound>(result.lookupFailure())
         assertEquals(listOf(SymbolCandidate("Greeter/greet", greeterPath)), failure.suggestions)
@@ -388,7 +388,7 @@ class RenameSymbolTest {
             renames = mapOf((greeterFile to Position(3, 8)) to ::renamed),
         )
 
-        val result = RenameSymbol(files, intelligence)("Greeter/greet", "greeting", file = greeterPath)
+        val result = RenameSymbol(files, intelligence, WriteCalls())("Greeter/greet", "greeting", file = greeterPath)
 
         assertEquals(main.replace("greet()", "greeting()"), files.content(mainPath))
         assertEquals(
@@ -413,7 +413,7 @@ class RenameSymbolTest {
             renames = mapOf((classFile to Position(2, 6)) to ::renamed),
         )
 
-        val result = RenameSymbol(files, intelligence)("Greeter", "Greatest", file = classPath)
+        val result = RenameSymbol(files, intelligence, WriteCalls())("Greeter", "Greatest", file = classPath)
 
         assertEquals(main.replace("Greeter", "Greatest"), files.content(mainPath))
         assertEquals(
@@ -432,7 +432,7 @@ class RenameSymbolTest {
             renames = mapOf((classFile to Position(2, 6)) to ::classRenamed),
         )
 
-        val result = RenameSymbol(files, intelligence)("Greeter", "Host", file = classPath)
+        val result = RenameSymbol(files, intelligence, WriteCalls())("Greeter", "Host", file = classPath)
 
         val renamed = assertIs<RenameResult.Renamed>(result, "$result")
         assertEquals(

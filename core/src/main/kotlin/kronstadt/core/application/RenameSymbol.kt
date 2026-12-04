@@ -29,10 +29,11 @@ import kotlin.time.Duration
 public class RenameSymbol(
     private val files: FileStore,
     private val intelligence: CodeIntelligence,
+    /** The one instance every write call of this Kronstadt instance shares: it runs them one at a time and keeps the Rejected Edit. */
+    private val writeCalls: WriteCalls,
     private val readinessTimeout: Duration = Readiness.DEFAULT_TIMEOUT,
     /** One budget for all of Validation's diagnostics, across every changed file. */
     private val validationTimeout: Duration = Validation.DEFAULT_TIMEOUT,
-    private val writeCalls: WriteCalls = WriteCalls(),
 ) {
     private val resolver = SymbolResolver(files, intelligence)
 
@@ -79,11 +80,18 @@ public class RenameSymbol(
             is Applying.Failed -> return applying.result
         }
         val restored = restoreDroppedImports(shadow, applied.before, node.symbol.name, newName)
-        val removed = shadow.removeImportsMadeUnused(validationTimeout, referredIsUsed = false) { file, imports -> imports.intersect(restored[file].orEmpty()) }
-        return when (val validated = shadow.validate { it.replace(oldWord, newName) }) {
-            is ShadowWorkspace.Validated.Passed -> shadow.writeBack()?.let { RenameResult.WriteBackFailed(it) }
-                ?: renamed(shadow, target, node, newName, applied, validated.files, removed)
-            is ShadowWorkspace.Validated.Failed -> RenameResult.ValidationFailed(validated.failure)
+        val policy = ShadowWorkspace.Policy(
+            eligible = { file, imports -> imports.intersect(restored[file].orEmpty()) },
+            referredIsUsed = false,
+            inBase = { it.replace(oldWord, newName) },
+        )
+        return when (val finished = shadow.finish(policy)) {
+            is ShadowWorkspace.Finished.Written -> renamed(shadow, target, node, newName, applied, finished.files)
+            is ShadowWorkspace.Finished.Rejected -> RenameResult.ValidationFailed(finished.failure)
+            ShadowWorkspace.Finished.TimedOut -> RenameResult.ValidationFailed(ValidationFailure.TimedOut)
+            is ShadowWorkspace.Finished.WriteBackFailed -> RenameResult.WriteBackFailed(finished.failure)
+            // A rename pins no file.
+            is ShadowWorkspace.Finished.ChangedOnDisk -> RenameResult.WriteBackFailed(WriteBackFailure.ChangedOnDisk(finished.file))
         }
     }
 
@@ -157,8 +165,7 @@ public class RenameSymbol(
 
     /**
      * The written rename: each changed file's [applied] counts with its [reports] from Validation, the declaring file
-     * first, the imports removed from each file and those kept unchecked ([imports]), the file renamed and the Symbol's
-     * new path.
+     * first, the imports removed from each file and those kept unchecked, the file renamed and the Symbol's new path.
      */
     private suspend fun renamed(
         shadow: ShadowWorkspace,
@@ -167,7 +174,6 @@ public class RenameSymbol(
         newName: String,
         applied: Applying.Applied,
         reports: List<EditedFile>,
-        imports: ImportsMadeUnused,
     ): RenameResult.Renamed {
         val renamedFiles = applied.counts.entries.sortedWith(compareBy({ it.key != target }, { files.display(it.key) }))
             .map { (file, counted) ->
@@ -181,8 +187,8 @@ public class RenameSymbol(
             newPath(shadow, target, node, newName),
             renamedFiles,
             applied.fileRenamed,
-            imports.removed.flatMap { (file, removed) -> removed.map { RemovedImport(files.display(file), it) } },
-            imports.unchecked.flatMap { (file, kept) -> kept.map { KeptImport(files.display(file), it) } },
+            reports.flatMap { report -> report.importsRemoved.map { RemovedImport(report.file, it) } },
+            reports.flatMap { report -> report.importsUnchecked.map { KeptImport(report.file, it) } },
         )
     }
 

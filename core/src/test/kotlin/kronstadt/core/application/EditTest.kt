@@ -56,7 +56,7 @@ class EditTest {
     private fun edit(
         intelligence: FakeCodeIntelligence,
         files: FakeFileStore = FakeFileStore(root, mapOf(path to source)),
-    ) = Edit(files, intelligence)
+    ) = Edit(files, intelligence, WriteCalls())
 
     private fun intelligence(
         diagnosticsByText: Map<String, List<Diagnostic>> = emptyMap(),
@@ -280,7 +280,7 @@ class EditTest {
             diagnosticsDelay = 10.seconds,
         )
 
-        val result = Edit(files, intelligence, validationTimeout = 15.seconds)(Replace(path, "Greeter/greet", "fun greet() = 1"))
+        val result = Edit(files, intelligence, WriteCalls(), validationTimeout = 15.seconds)(Replace(path, "Greeter/greet", "fun greet() = 1"))
 
         assertEquals(EditResult.ValidationFailed(ValidationFailure.TimedOut), result)
         assertEquals(emptyList(), files.written)
@@ -292,7 +292,7 @@ class EditTest {
         val files = FakeFileStore(root, mapOf(path to source))
         val intelligence = FakeCodeIntelligence(symbolsByText = mapOf(source to listOf(greeter(greet, other))), notReadyPhase = "Indexing")
 
-        val result = Edit(files, intelligence, readinessTimeout = 30.seconds)(Replace(path, "Greeter/greet", "fun greet() = 1"))
+        val result = Edit(files, intelligence, WriteCalls(), readinessTimeout = 30.seconds)(Replace(path, "Greeter/greet", "fun greet() = 1"))
 
         assertEquals(EditResult.NotReady(Readiness.NotReady("Indexing", 30.seconds)), result)
         assertEquals(emptyList(), intelligence.events)
@@ -304,7 +304,7 @@ class EditTest {
         val files = FakeFileStore(root, mapOf(path to source))
         val intelligence = FakeCodeIntelligence(notReadyPhase = "Indexing")
 
-        val result = Edit(files, intelligence, readinessTimeout = 30.seconds)(
+        val result = Edit(files, intelligence, WriteCalls(), readinessTimeout = 30.seconds)(
             listOf(Replace(path, "Greeter/greet", "fun greet() = 1"), Delete(path, "com.example/greet")),
         )
 

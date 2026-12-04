@@ -50,8 +50,8 @@ internal class ToolHarness(
         val readSymbol = ReadSymbol(files, intelligence, readinessTimeout)
         val findUsages = FindUsages(files, intelligence, readinessTimeout)
         val getDefinition = GetDefinition(files, intelligence, readinessTimeout)
-        val edit = Edit(files, intelligence, readinessTimeout, writeCalls = writeCalls)
-        val renameSymbol = RenameSymbol(files, intelligence, readinessTimeout, writeCalls = writeCalls)
+        val edit = Edit(files, intelligence, writeCalls, readinessTimeout)
+        val renameSymbol = RenameSymbol(files, intelligence, writeCalls, readinessTimeout)
         // Through reflection, so the tools can come from another class loader than the test's: one path for both.
         val tools = install.loadClass(KronstadtTools::class.java.name)
         val instance = tools.constructors.single()

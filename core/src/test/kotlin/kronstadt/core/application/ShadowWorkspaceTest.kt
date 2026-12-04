@@ -5,12 +5,14 @@ import kronstadt.core.domain.CodeSymbol
 import kronstadt.core.domain.Diagnostic
 import kronstadt.core.domain.Position
 import kronstadt.core.domain.Severity
+import kronstadt.core.domain.SourceLocation
 import kronstadt.core.domain.SymbolCandidate
 import kronstadt.core.domain.SymbolKind
 import kronstadt.core.domain.SymbolLocation
 import kronstadt.core.domain.SymbolPath
 import kronstadt.core.domain.TextRange
 import kronstadt.core.domain.range
+import kronstadt.core.port.ContentHash
 import java.io.IOException
 import java.nio.file.Path
 import kotlin.test.Test
@@ -49,16 +51,23 @@ class ShadowWorkspaceTest {
 
     private fun path(text: String, file: String? = null) = ParsedLookup(text, SymbolPath.parse(text).getOrThrow(), file)
 
-    /** Runs [block] on a Shadow Workspace over [files], in one session that must close everything it opened. */
+    /** Runs [block] on a Shadow Workspace over [files], pinned at [pinned], in one session that must close everything it opened. */
     private fun shadow(
         files: FakeFileStore,
         intelligence: FakeCodeIntelligence,
+        pinned: Map<String, ContentHash?> = emptyMap(),
         block: suspend ShadowWorkspace.() -> Unit,
     ) = runTest {
         val resolver = SymbolResolver(files, intelligence)
-        intelligence.session { session -> ShadowWorkspace(files, session, resolver, 15.seconds).block() }
+        val pins = pinned.mapKeys { root.resolve(it.key) }
+        intelligence.session { session -> ShadowWorkspace(files, session, resolver, 15.seconds, pins).block() }
         intelligence.assertOneSessionClosedEverything()
     }
+
+    /** Every base import may go, names still referred to count as used, and no Collateral Errors are looked for. */
+    private val plain = ShadowWorkspace.Policy(eligible = { _, imports -> imports }, referredIsUsed = true)
+
+    private suspend fun ShadowWorkspace.finished() = finish(plain)
 
     private suspend fun ShadowWorkspace.replace(file: String, symbol: String, code: String) {
         val found = assertIs<ShadowWorkspace.Located.Found>(locate(path(symbol, file)), symbol)
@@ -107,7 +116,7 @@ class ShadowWorkspaceTest {
 
     /** Runs [block] on a Shadow Workspace over [files], whose functions the index lists as [index], with every text in [texts] analysable. */
     private fun locating(files: Map<String, String>, index: List<SymbolLocation>, vararg texts: String, block: suspend ShadowWorkspace.() -> Unit) =
-        shadow(FakeFileStore(root, files), FakeCodeIntelligence(symbolsByText = symbolsOf(*texts), index = index), block)
+        shadow(FakeFileStore(root, files), FakeCodeIntelligence(symbolsByText = symbolsOf(*texts), index = index), block = block)
 
     @Test
     fun `a Symbol an earlier Operation removed or renamed is said to be, with close names, whether its path has a file or not`() =
@@ -236,7 +245,7 @@ class ShadowWorkspaceTest {
             replace(a, "four", "fun four(): Int = 44")
             replace(a, "one", "fun one(): Int =\n    1")
 
-            val rejected = assertIs<ValidationFailure.Rejected>(assertIs<ShadowWorkspace.Validated.Failed>(validate()).failure)
+            val rejected = assertIs<ShadowWorkspace.Finished.Rejected>(finished()).failure
             assertEquals(listOf(4, 6), rejected.newErrors.map { it.line })
             assertEquals(listOf("one", "four"), rejected.newErrors.map { it.symbol })
         }
@@ -274,7 +283,7 @@ class ShadowWorkspaceTest {
         shadow(files, intelligence) {
             editBoth()
 
-            val rejected = assertIs<ValidationFailure.Rejected>(assertIs<ShadowWorkspace.Validated.Failed>(validate()).failure)
+            val rejected = assertIs<ShadowWorkspace.Finished.Rejected>(finished()).failure
             assertEquals(listOf(a to 3, b to 3), rejected.newErrors.map { it.file to it.line })
         }
     }
@@ -287,7 +296,7 @@ class ShadowWorkspaceTest {
             replace(b, "one", "fun one(): Int = \"1\"")
             replace(a, "one", "fun one(): Int = \"1\"")
 
-            val passed = assertIs<ShadowWorkspace.Validated.Passed>(validate())
+            val passed = assertIs<ShadowWorkspace.Finished.Written>(finished())
             assertEquals(listOf(b, a), passed.files.map { it.file })
             assertEquals(listOf(EditedSymbol("one", 3, 3)), passed.files.first().symbols)
         }
@@ -300,9 +309,8 @@ class ShadowWorkspaceTest {
 
         shadow(files, intelligence) {
             editBoth()
-            assertIs<ShadowWorkspace.Validated.Passed>(validate())
 
-            assertEquals(null, writeBack())
+            assertIs<ShadowWorkspace.Finished.Written>(finished())
         }
         assertEquals(listOf(a to aEdited, b to otherEdited), files.written)
         assertEquals(listOf("save A.kt", "save B.kt"), intelligence.events.filter { it.startsWith("save") })
@@ -318,7 +326,7 @@ class ShadowWorkspaceTest {
                 editBoth()
                 files.writeOutside(changed, "// theirs\n")
 
-                assertEquals(WriteBackFailure.ChangedOnDisk(changed), writeBack(), changed)
+                assertEquals(ShadowWorkspace.Finished.WriteBackFailed(WriteBackFailure.ChangedOnDisk(changed)), finished(), changed)
             }
             assertEquals(emptyList(), files.written, changed)
             assertEquals(emptyList(), intelligence.events.filter { it.startsWith("save") }, changed)
@@ -333,7 +341,7 @@ class ShadowWorkspaceTest {
         shadow(files, intelligence) {
             editBoth()
 
-            val partial = assertIs<WriteBackFailure.PartiallyWritten>(writeBack())
+            val partial = assertIs<WriteBackFailure.PartiallyWritten>(assertIs<ShadowWorkspace.Finished.WriteBackFailed>(finished()).failure)
             assertEquals(listOf(a), partial.written)
             assertEquals(b, partial.failed)
         }
@@ -349,9 +357,133 @@ class ShadowWorkspaceTest {
         shadow(files, intelligence) {
             editBoth()
 
-            assertFailsWith<IOException> { writeBack() }
+            assertFailsWith<IOException> { finished() }
         }
         assertEquals(emptyList(), files.written)
         assertEquals(emptyList(), intelligence.events.filter { it.startsWith("save") })
+    }
+
+    private val importing = "package a\n\nimport b.thing\n\nfun use(): Int = thing()\n"
+    private val notUsing = importing.replace("= thing()", "= 1")
+
+    @Test
+    fun `the cleanup removes the imports the change made unused before Validation, which sees the cleaned text`() {
+        val files = FakeFileStore(root, mapOf(a to importing))
+        val intelligence = FakeCodeIntelligence(
+            symbolsByText = mapOf(importing to listOf(function(importing, "use", 4)), notUsing to listOf(function(notUsing, "use", 4))),
+            // Validation of the text still importing b.thing would reject the change.
+            diagnosticsByText = mapOf(notUsing to listOf(error(4, "Unused import"))),
+            unusedByText = mapOf(notUsing to setOf("b.thing")),
+        )
+
+        shadow(files, intelligence) {
+            replace(a, "use", "fun use(): Int = 1")
+
+            val written = assertIs<ShadowWorkspace.Finished.Written>(finished(), "the cleaned text has no error")
+            assertEquals(listOf("b.thing"), written.files.single().importsRemoved)
+        }
+        assertEquals(false, files.content(a)!!.contains("import b.thing"))
+    }
+
+    /** [source] with `one` renamed to `uno`: a changed header, whose Usage in [b] the collateral check looks at. */
+    private val unoInA = source.replace("fun one()", "fun uno()")
+
+    private fun renamingOne(diagnosticsByText: Map<String, List<Diagnostic>> = emptyMap(), failingDiagnostics: Set<String> = emptySet()) =
+        FakeCodeIntelligence(
+            symbolsByText = mapOf(
+                source to sourceSymbols,
+                unoInA to listOf(function(unoInA, "uno", 2), function(unoInA, "four", 4)),
+                other to listOf(function(other, "one", 2)),
+            ),
+            diagnosticsByText = diagnosticsByText,
+            failingDiagnostics = failingDiagnostics,
+            references = mapOf((root.resolve(a) to Position(2, 4)) to listOf(SourceLocation(root.resolve(b), range(2, 4, 7)))),
+        )
+
+    private val lookingForCollateral = ShadowWorkspace.Policy(eligible = { _, imports -> imports }, referredIsUsed = true, collateralTimeout = 5.seconds)
+
+    @Test
+    fun `Collateral Errors are looked for only when the policy asks, and the change is written either way`() {
+        for ((policy, collateral) in listOf(plain to null, lookingForCollateral to CollateralErrors())) {
+            val files = FakeFileStore(root, mapOf(a to source, b to other))
+            val intelligence = renamingOne()
+
+            shadow(files, intelligence) {
+                replace(a, "one", "fun uno(): Int = 1")
+
+                assertEquals(collateral, assertIs<ShadowWorkspace.Finished.Written>(finish(policy)).collateral)
+            }
+            assertEquals(collateral != null, intelligence.referenced.isNotEmpty(), "$collateral")
+            assertEquals(listOf(a to unoInA), files.written)
+        }
+    }
+
+    @Test
+    fun `a change Validation rejects looks for no Collateral Errors and writes nothing`() {
+        val files = FakeFileStore(root, mapOf(a to source, b to other))
+        val intelligence = renamingOne(diagnosticsByText = mapOf(unoInA to listOf(error(2, "Type mismatch"))))
+
+        shadow(files, intelligence) {
+            replace(a, "one", "fun uno(): Int = 1")
+
+            assertIs<ShadowWorkspace.Finished.Rejected>(finish(lookingForCollateral))
+        }
+        assertEquals(emptyList(), intelligence.referenced)
+        assertEquals(emptyList(), files.written)
+    }
+
+    @Test
+    fun `a collateral check that fails still writes the change, and says why it didn't finish`() {
+        val files = FakeFileStore(root, mapOf(a to source, b to other))
+
+        shadow(files, renamingOne(failingDiagnostics = setOf(other))) {
+            replace(a, "one", "fun uno(): Int = 1")
+
+            val written = assertIs<ShadowWorkspace.Finished.Written>(finish(lookingForCollateral))
+            assertEquals(CollateralErrors.Unfinished.Failed("diagnostics failed"), written.collateral?.unfinished)
+        }
+        assertEquals(listOf(a to unoInA), files.written)
+    }
+
+    @Test
+    fun `a pinned file changed on disk fails the change, whether it was read or not, and nothing is written`() {
+        for (changed in listOf(a, b)) {
+            val files = FakeFileStore(root, mapOf(a to source, b to other))
+            files.writeOutside(changed, "// theirs\n")
+
+            shadow(files, twoFiles(), pinned = mapOf(a to ContentHash(source), b to ContentHash(other))) {
+                current(root.resolve(a))
+                assertEquals(if (changed == a) a else null, changedOnDisk, "read $changed")
+
+                assertEquals(ShadowWorkspace.Finished.ChangedOnDisk(changed), finished(), changed)
+            }
+            assertEquals(emptyList(), files.written, changed)
+        }
+    }
+
+    @Test
+    fun `a file pinned as absent that now exists fails the change, and nothing is written`() {
+        val c = "src/C.kt"
+        val files = FakeFileStore(root, mapOf(a to source))
+        files.writeOutside(c, "package c\n")
+
+        shadow(files, twoFiles(), pinned = mapOf(c to null)) {
+            replace(a, "one", "fun one(): Int = \"1\"")
+
+            assertEquals(ShadowWorkspace.Finished.ChangedOnDisk(c), finished())
+        }
+        assertEquals(emptyList(), files.written)
+    }
+
+    @Test
+    fun `pinned files unchanged on disk, read or not, let the change be written`() {
+        val files = FakeFileStore(root, mapOf(a to source, b to other))
+
+        shadow(files, twoFiles(), pinned = mapOf(a to ContentHash(source), b to ContentHash(other), "src/C.kt" to null)) {
+            replace(a, "one", "fun one(): Int = \"1\"")
+
+            assertIs<ShadowWorkspace.Finished.Written>(finished())
+        }
+        assertEquals(listOf(a to aEdited), files.written)
     }
 }

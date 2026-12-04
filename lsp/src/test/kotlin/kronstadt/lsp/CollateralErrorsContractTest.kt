@@ -6,6 +6,7 @@ import kronstadt.core.application.Edit
 import kronstadt.core.application.EditResult
 import kronstadt.core.application.InsertAfter
 import kronstadt.core.application.Replace
+import kronstadt.core.application.WriteCalls
 import kronstadt.workspace.LocalFileStore
 import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order
@@ -49,7 +50,7 @@ class CollateralErrorsContractTest {
     @Test
     @Order(2)
     fun `an Edit that only changes a body reports no Collateral Errors`() = runBlocking<Unit> {
-        val result = Edit(files, lsp)(Replace(SHAPES, "Calculator/parse(String)", "fun parse(text: String): Int = text.trim().toInt() * scale"))
+        val result = Edit(files, lsp, WriteCalls())(Replace(SHAPES, "Calculator/parse(String)", "fun parse(text: String): Int = text.trim().toInt() * scale"))
 
         assertEquals(CollateralErrors(), assertIs<EditResult.Written>(result, "$result").collateral)
     }
@@ -57,7 +58,7 @@ class CollateralErrorsContractTest {
     @Test
     @Order(3)
     fun `changing a return type reports the caller it broke in another file, and writes the Edit`() = runBlocking<Unit> {
-        val result = Edit(files, lsp)(Replace(SHAPES, "Calculator/parse(String)", "fun parse(text: String): String = text.trim()"))
+        val result = Edit(files, lsp, WriteCalls())(Replace(SHAPES, "Calculator/parse(String)", "fun parse(text: String): String = text.trim()"))
 
         val collateral = assertIs<EditResult.Written>(result, "$result").collateral
         assertEquals(null, collateral.unfinished, "$collateral")
@@ -70,7 +71,7 @@ class CollateralErrorsContractTest {
     @Test
     @Order(4)
     fun `adding a subtype nested in a sealed interface reports the when it made non-exhaustive in another file`() = runBlocking<Unit> {
-        val result = Edit(files, lsp)(InsertAfter(OUTCOME, "Outcome/Ok", "data object Failed : Outcome"))
+        val result = Edit(files, lsp, WriteCalls())(InsertAfter(OUTCOME, "Outcome/Ok", "data object Failed : Outcome"))
 
         val collateral = assertIs<EditResult.Written>(result, "$result").collateral
         assertEquals(null, collateral.unfinished, "$collateral")

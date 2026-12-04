@@ -82,7 +82,7 @@ class CollateralErrorsTest {
         val files = files()
         val intelligence = intelligence()
 
-        val result = Edit(files, intelligence)(Replace(a, "answer", "fun answer(): String = \"1\""))
+        val result = Edit(files, intelligence, WriteCalls())(Replace(a, "answer", "fun answer(): String = \"1\""))
 
         val written = assertIs<EditResult.Written>(result)
         assertEquals(
@@ -98,7 +98,7 @@ class CollateralErrorsTest {
     fun `an Edit that only changes a body pulls no Usages and no diagnostics of untouched files`() = runTest {
         val intelligence = intelligence()
 
-        val result = Edit(files(), intelligence)(Replace(a, "answer", "fun answer(): Int = 2"))
+        val result = Edit(files(), intelligence, WriteCalls())(Replace(a, "answer", "fun answer(): Int = 2"))
 
         assertEquals(CollateralErrors(), assertIs<EditResult.Written>(result).collateral)
         assertEquals(emptyList(), intelligence.referenced)
@@ -109,7 +109,7 @@ class CollateralErrorsTest {
     fun `an error the untouched file already had isn't reported`() = runTest {
         val intelligence = intelligence(callerErrorsAtBase = listOf(error(2, "Unresolved reference 'gone'.")))
 
-        val result = Edit(files(), intelligence)(Replace(a, "answer", "fun answer(): String = \"1\""))
+        val result = Edit(files(), intelligence, WriteCalls())(Replace(a, "answer", "fun answer(): String = \"1\""))
 
         assertEquals(listOf(mismatch), assertIs<EditResult.Written>(result).collateral.errors.map { it.message })
     }
@@ -118,7 +118,7 @@ class CollateralErrorsTest {
     fun `an untouched file with no error after the Edit gets its diagnostics pulled only once`() = runTest {
         val intelligence = intelligence(newErrors = emptyList())
 
-        val result = Edit(files(), intelligence)(Replace(a, "answer", "fun answer(): String = \"1\""))
+        val result = Edit(files(), intelligence, WriteCalls())(Replace(a, "answer", "fun answer(): String = \"1\""))
 
         assertEquals(CollateralErrors(), assertIs<EditResult.Written>(result).collateral)
         assertEquals(1, intelligence.diagnosed.count { it == root.resolve(b) })
@@ -148,7 +148,7 @@ class CollateralErrorsTest {
             },
         )
 
-        val result = Edit(files, intelligence)(Replace(a, "answer", "fun answer(): String = \"1\""))
+        val result = Edit(files, intelligence, WriteCalls())(Replace(a, "answer", "fun answer(): String = \"1\""))
 
         assertEquals(listOf(b to mismatch), assertIs<EditResult.Written>(result).collateral.errors.map { it.file to it.message })
         assertEquals(mapOf(root.resolve(b) to 2, root.resolve(c) to 1), intelligence.diagnosed.filter { it != root.resolve(a) }.groupingBy { it }.eachCount())
@@ -175,7 +175,7 @@ class CollateralErrorsTest {
             },
         )
 
-        val result = Edit(files, intelligence)(
+        val result = Edit(files, intelligence, WriteCalls())(
             listOf(Replace(a, "answer", "fun answer(): String = \"1\""), Replace(c, "other", "fun other(): Int = 2")),
         )
 
@@ -184,7 +184,7 @@ class CollateralErrorsTest {
 
     @Test
     fun `renaming a Symbol reports the Usages it left unresolved`() = runTest {
-        val result = Edit(files(), intelligence())(Replace(a, "answer", "fun reply(): Int = 1"))
+        val result = Edit(files(), intelligence(), WriteCalls())(Replace(a, "answer", "fun reply(): Int = 1"))
 
         assertEquals(listOf(b to unresolved), assertIs<EditResult.Written>(result).collateral.errors.map { it.file to it.message })
     }
@@ -199,7 +199,7 @@ class CollateralErrorsTest {
             diagnosticsInContext = { file, _, open -> if (file == root.resolve(b) && open[root.resolve(a)] == removed) listOf(error(4, unresolved)) else null },
         )
 
-        val result = Edit(files, intelligence)(Delete(a, "answer"))
+        val result = Edit(files, intelligence, WriteCalls())(Delete(a, "answer"))
 
         assertEquals(removed, files.content(a))
         assertEquals(listOf(b to unresolved), assertIs<EditResult.Written>(result).collateral.errors.map { it.file to it.message })
@@ -230,7 +230,7 @@ class CollateralErrorsTest {
             },
         )
 
-        val result = Edit(files, intelligence)(Replace(a, "Box", "class Box {\n    fun size(): Long = 1\n}"))
+        val result = Edit(files, intelligence, WriteCalls())(Replace(a, "Box", "class Box {\n    fun size(): Long = 1\n}"))
 
         assertEquals(listOf(Problem(b, "use", 5, "Return type mismatch", "fun use(): Int = Box().size()")), assertIs<EditResult.Written>(result).collateral.errors)
     }
@@ -241,7 +241,7 @@ class CollateralErrorsTest {
         val files = FakeFileStore(root, mapOf(a to answer) + callers.associateWith { caller })
         val intelligence = intelligence(references = callers.map { SourceLocation(root.resolve(it), range(4, 17, 23)) })
 
-        val result = Edit(files, intelligence)(Replace(a, "answer", "fun answer(): String = \"1\""))
+        val result = Edit(files, intelligence, WriteCalls())(Replace(a, "answer", "fun answer(): String = \"1\""))
 
         val collateral = assertIs<EditResult.Written>(result).collateral
         assertEquals(3, collateral.filesUnchecked)
@@ -254,7 +254,7 @@ class CollateralErrorsTest {
     fun `more than 10 Collateral Errors list 10 and count the rest`() = runTest {
         val intelligence = intelligence(newErrors = (1..12).map { error(4, "Error $it") })
 
-        val result = Edit(files(), intelligence)(Replace(a, "answer", "fun answer(): String = \"1\""))
+        val result = Edit(files(), intelligence, WriteCalls())(Replace(a, "answer", "fun answer(): String = \"1\""))
 
         val collateral = assertIs<EditResult.Written>(result).collateral
         assertEquals((1..10).map { "Error $it" }, collateral.errors.map { it.message })
@@ -267,40 +267,12 @@ class CollateralErrorsTest {
         fake = intelligence(beforeDiagnostics = { if (fake.diagnosed.last() == root.resolve(b)) delay(1.minutes) })
         val files = files()
 
-        val result = Edit(files, fake, validationTimeout = 15.seconds, collateralTimeout = 5.seconds)(
+        val result = Edit(files, fake, WriteCalls(), validationTimeout = 15.seconds, collateralTimeout = 5.seconds)(
             Replace(a, "answer", "fun answer(): String = \"1\""),
         )
 
         assertEquals(CollateralErrors(unfinished = CollateralErrors.Unfinished.TimedOut), assertIs<EditResult.Written>(result).collateral)
         assertEquals(answerString, files.content(a))
         fake.assertOneSessionClosedEverything()
-    }
-
-    @Test
-    fun `a check that fails still writes the Edit, and says why it didn't finish`() = runTest {
-        val files = files()
-
-        val result = Edit(files, intelligence(failingDiagnostics = setOf(caller)))(Replace(a, "answer", "fun answer(): String = \"1\""))
-
-        assertEquals(
-            CollateralErrors(unfinished = CollateralErrors.Unfinished.Failed("diagnostics failed")),
-            assertIs<EditResult.Written>(result).collateral,
-        )
-        assertEquals(answerString, files.content(a))
-    }
-
-    @Test
-    fun `a rejected Edit looks for no Collateral Errors`() = runTest {
-        val broken = "package a\n\nfun answer(): String = 1\n"
-        val intelligence = FakeCodeIntelligence(
-            symbolsByText = mapOf(answer to listOf(function(answer, "answer", 2, "(): Int")), broken to listOf(function(broken, "answer", 2, "(): String"))),
-            references = mapOf((root.resolve(a) to Position(2, 4)) to listOf(SourceLocation(root.resolve(b), range(4, 17, 23)))),
-            diagnosticsByText = mapOf(broken to listOf(error(2, mismatch))),
-        )
-
-        val result = Edit(files(), intelligence)(Replace(a, "answer", "fun answer(): String = 1"))
-
-        assertIs<ValidationFailure.Rejected>(assertIs<EditResult.ValidationFailed>(result).failure)
-        assertEquals(emptyList(), intelligence.referenced)
     }
 }

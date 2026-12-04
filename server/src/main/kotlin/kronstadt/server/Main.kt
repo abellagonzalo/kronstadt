@@ -134,8 +134,8 @@ private suspend fun serve(config: Config, protocolOut: PrintStream) = coroutineS
         ReadSymbol(files, intelligence, config.readinessTimeout),
         FindUsages(files, intelligence, config.readinessTimeout),
         GetDefinition(files, intelligence, config.readinessTimeout),
-        Edit(files, intelligence, config.readinessTimeout, config.validationTimeout, writeCalls, collateralTimeout = config.collateralTimeout),
-        RenameSymbol(files, intelligence, config.readinessTimeout, config.validationTimeout, writeCalls),
+        Edit(files, intelligence, writeCalls, config.readinessTimeout, config.validationTimeout, collateralTimeout = config.collateralTimeout),
+        RenameSymbol(files, intelligence, writeCalls, config.readinessTimeout, config.validationTimeout),
     ).registerOn(server)
 
     val transport = StdioServerTransport(System.`in`.asSource().buffered(), protocolOut.asSink().buffered())

@@ -83,7 +83,7 @@ class SealedSubtypeCollateralTest {
             diagnosticsInContext = breaksWhen(a, current),
         )
 
-        val result = Edit(files, intelligence)(Replace(a, "Result", "sealed interface Result {\n    object Ok : Result\n    object Err : Result\n}"))
+        val result = Edit(files, intelligence, WriteCalls())(Replace(a, "Result", "sealed interface Result {\n    object Ok : Result\n    object Err : Result\n}"))
 
         assertEquals(current, files.content(a))
         assertEquals(CollateralErrors(listOf(userBroke)), assertIs<EditResult.Written>(result).collateral)
@@ -105,7 +105,7 @@ class SealedSubtypeCollateralTest {
             diagnosticsInContext = breaksWhen(c, okAndErr),
         )
 
-        val result = Edit(files, intelligence)(addErrToC)
+        val result = Edit(files, intelligence, WriteCalls())(addErrToC)
 
         assertEquals(okAndErr, files.content(c))
         assertEquals(CollateralErrors(listOf(userBroke)), assertIs<EditResult.Written>(result).collateral)
@@ -124,7 +124,7 @@ class SealedSubtypeCollateralTest {
             diagnosticsInContext = breaksWhen(created, err),
         )
 
-        val result = Edit(files, intelligence)(Create(created, err))
+        val result = Edit(files, intelligence, WriteCalls())(Create(created, err))
 
         assertEquals(err, files.content(created))
         assertEquals(CollateralErrors(listOf(userBroke)), assertIs<EditResult.Written>(result).collateral)
@@ -148,7 +148,7 @@ class SealedSubtypeCollateralTest {
             diagnosticsInContext = breaksWhen(c, okAndErr),
         )
 
-        val result = Edit(files, intelligence)(addErrToC)
+        val result = Edit(files, intelligence, WriteCalls())(addErrToC)
 
         assertEquals(CollateralErrors(), assertIs<EditResult.Written>(result).collateral)
         assertEquals(emptyList(), intelligence.referenced)
@@ -169,7 +169,7 @@ class SealedSubtypeCollateralTest {
             references = mapOf((root.resolve(created) to Position(2, 17)) to listOf(userUsesResult)),
         )
 
-        val result = Edit(files, intelligence)(Create(created, fresh))
+        val result = Edit(files, intelligence, WriteCalls())(Create(created, fresh))
 
         assertEquals(CollateralErrors(), assertIs<EditResult.Written>(result).collateral)
         assertEquals(emptyList(), intelligence.referenced)
@@ -194,7 +194,7 @@ class SealedSubtypeCollateralTest {
             references = mapOf((root.resolve(c) to Position(4, 17)) to listOf(userUsesResult)),
         )
 
-        val result = Edit(files, intelligence)(Replace(c, "Ok", "object Ok : Result\n\nsealed interface Fresh\n\nobject Err : Fresh"))
+        val result = Edit(files, intelligence, WriteCalls())(Replace(c, "Ok", "object Ok : Result\n\nsealed interface Fresh\n\nobject Err : Fresh"))
 
         assertEquals(withFresh, files.content(c))
         assertEquals(CollateralErrors(), assertIs<EditResult.Written>(result).collateral)
@@ -224,7 +224,7 @@ class SealedSubtypeCollateralTest {
             ),
         )
 
-        val result = Edit(files, intelligence)(listOf(Replace(d, "answer", "fun answer(): String = \"1\""), addErrToC))
+        val result = Edit(files, intelligence, WriteCalls())(listOf(Replace(d, "answer", "fun answer(): String = \"1\""), addErrToC))
 
         assertEquals(3, assertIs<EditResult.Written>(result).collateral.filesUnchecked)
         val pulls = intelligence.diagnosed.filterNot { it == root.resolve(c) || it == root.resolve(d) }.groupingBy { it }.eachCount()

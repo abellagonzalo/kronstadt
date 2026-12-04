@@ -114,8 +114,8 @@ class ParallelReadsContractTest {
             ReadSymbol(files, intelligence, readinessTimeout),
             FindUsages(files, intelligence, readinessTimeout),
             GetDefinition(files, intelligence, readinessTimeout),
-            Edit(files, intelligence, readinessTimeout, Validation.DEFAULT_TIMEOUT, writeCalls),
-            RenameSymbol(files, intelligence, readinessTimeout, Validation.DEFAULT_TIMEOUT, writeCalls),
+            Edit(files, intelligence, writeCalls, readinessTimeout, Validation.DEFAULT_TIMEOUT),
+            RenameSymbol(files, intelligence, writeCalls, readinessTimeout, Validation.DEFAULT_TIMEOUT),
         ).registerOn(server)
 
         val toServer = Pipe.open()

@@ -6,6 +6,7 @@ import kronstadt.core.application.EditResult
 import kronstadt.core.application.EditedSymbol
 import kronstadt.core.application.InsertAfter
 import kronstadt.core.application.ValidationFailure
+import kronstadt.core.application.WriteCalls
 import kronstadt.core.domain.Severity
 import kronstadt.core.domain.TextDocument
 import kronstadt.workspace.LocalFileStore
@@ -57,7 +58,7 @@ class ExplicitApiContractTest {
     @Test
     @Order(3)
     fun `kt_edit adds a declaration to a test source, which then reports no errors already there`() = runBlocking {
-        val result = Edit(files, lsp)(InsertAfter(TEST_FILE, "answerIsRight", "fun answerIsStillRight() = answer() == 42"))
+        val result = Edit(files, lsp, WriteCalls())(InsertAfter(TEST_FILE, "answerIsRight", "fun answerIsStillRight() = answer() == 42"))
 
         val written = assertIs<EditResult.Written>(result, "$result").files.single()
         assertEquals(listOf(EditedSymbol("answerIsStillRight", 6, 6)), written.symbols)
@@ -67,7 +68,7 @@ class ExplicitApiContractTest {
     @Test
     @Order(4)
     fun `kt_edit still rejects a main declaration that explicit-API mode refuses`() = runBlocking {
-        val result = Edit(files, lsp)(InsertAfter(MAIN_FILE, "answer", "fun question() = 6 * 7"))
+        val result = Edit(files, lsp, WriteCalls())(InsertAfter(MAIN_FILE, "answer", "fun question() = 6 * 7"))
 
         val errors = assertIs<ValidationFailure.Rejected>(assertIs<EditResult.ValidationFailed>(result, "$result").failure).newErrors
         assertEquals(listOf(6, 6), errors.map { it.line }, "$errors")

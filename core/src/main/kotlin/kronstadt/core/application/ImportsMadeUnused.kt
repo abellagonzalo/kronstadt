@@ -9,7 +9,7 @@ import java.nio.file.Path
 import kotlin.time.Duration
 
 /**
- * Removes from each file this Shadow Workspace edited the imports the change made unused (ADR 0004): those the code
+ * Removes from each of the [edited] files the imports the change made unused (ADR 0004), through [replaceLines]: those the code
  * intelligence finds to be Unused Imports in the file's current text and used in its base, among those [eligible] keeps
  * of the file's base imports. Being unsure keeps an import either way, and lists it as unchecked: undecided in the
  * current text counts as used, unless the base shows it was already unused, and undecided in the base as maybe already
@@ -27,16 +27,16 @@ import kotlin.time.Duration
  * questions are asked at the current Edit State, and the base's at the base one (see [EditStates]). Only a file with
  * suspects is asked about at its base, so most Edits take no second round-trip.
  */
-internal suspend fun ShadowWorkspace.removeImportsMadeUnused(
+internal suspend fun removeImportsMadeUnused(
+    states: EditStates,
+    edited: List<ChangedFile>,
+    replaceLines: (file: Path, lines: IntRange, newLines: List<String>) -> Unit,
     budget: Duration,
     referredIsUsed: Boolean,
     eligible: (file: Path, imports: Set<ImportDirective>) -> Set<ImportDirective>,
 ): ImportsMadeUnused {
-    val edited = editedBases().map { (file, base) ->
-        EditedTexts(file, base, checkNotNull(current(file)) { "$file was edited, so it is in the Shadow Workspace" })
-    }
     // Only an import the base had can have been used before.
-    val asked = edited.mapNotNull { texts ->
+    val asked = edited.map { EditedTexts(it.file, it.base, it.current) }.mapNotNull { texts ->
         val among = eligible(texts.file, texts.baseImports).takeIf { it.isNotEmpty() } ?: return@mapNotNull null
         val unreferred = if (!referredIsUsed) among else {
             val referred = texts.current.namesInCode(afterDot = true)

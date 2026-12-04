@@ -46,7 +46,7 @@ class InsertAndDeleteTest {
     private suspend fun run(texts: Map<String, List<CodeSymbol>>, vararg operations: Operation): Pair<EditResult, FakeFileStore> {
         val files = FakeFileStore(root, mapOf(path to texts.keys.first()))
         val intelligence = FakeCodeIntelligence(symbolsByText = texts)
-        val result = Edit(files, intelligence)(operations.toList())
+        val result = Edit(files, intelligence, WriteCalls())(operations.toList())
         intelligence.assertOneSessionClosedEverything()
         return result to files
     }

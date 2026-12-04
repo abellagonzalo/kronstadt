@@ -5,6 +5,7 @@ import kronstadt.core.application.Delete
 import kronstadt.core.application.Edit
 import kronstadt.core.application.EditResult
 import kronstadt.core.application.Replace
+import kronstadt.core.application.WriteCalls
 import kronstadt.core.domain.Readiness
 import kronstadt.core.domain.TextDocument
 import kronstadt.core.domain.imports
@@ -54,7 +55,7 @@ class ImportsBatchContractTest {
             )
         }
 
-        val written = assertIs<EditResult.Written>(Edit(files, lsp)(operations))
+        val written = assertIs<EditResult.Written>(Edit(files, lsp, WriteCalls())(operations))
 
         assertEquals((1..COUNT).map(::path), written.files.map { it.file })
         for (file in written.files) {
