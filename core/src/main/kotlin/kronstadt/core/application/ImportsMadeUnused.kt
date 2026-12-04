@@ -5,7 +5,6 @@ import kronstadt.core.domain.TextDocument
 import kronstadt.core.domain.imports
 import kronstadt.core.domain.namesInCode
 import kronstadt.core.domain.removingImports
-import kronstadt.core.port.AnalysisSession
 import java.nio.file.Path
 import kotlin.time.Duration
 
@@ -21,16 +20,14 @@ import kotlin.time.Duration
  * after a `.`, counts as used without asking (#224): most Edits leave every import's name in the file, and asking costs a
  * round-trip each. A name shadowing its unused import only keeps that import. An import used only through an operator or
  * a convention (`getValue` through `by`) has no name in the code, so it is still asked about. With nothing left to ask
- * about in any file, no file is brought to any text. A rename asks about only the imports kotlin-lsp's answer dropped,
- * and one of those whose name is still referred to is mostly one a renamed member now shadows, so it doesn't skip them.
+ * about in any file, nothing is asked. A rename asks about only the imports kotlin-lsp's answer dropped, and one of
+ * those whose name is still referred to is mostly one a renamed member now shadows, so it doesn't skip them.
  *
- * A file's imports can depend on another edited file, so the change is judged as a whole (#138): every edited file is
- * brought to its current text before any is asked about its current text, and to its base before any is asked about
- * its base. Analysing a file with a text is what brings it to that text, and asking about a file brings it there too.
- * Once any file had suspects, every edited file is left at its base text in the session.
+ * A file's imports can depend on another edited file, so the change is judged as a whole (#138): the current text's
+ * questions are asked at the current Edit State, and the base's at the base one (see [EditStates]). Only a file with
+ * suspects is asked about at its base, so most Edits take no second round-trip.
  */
 internal suspend fun ShadowWorkspace.removeImportsMadeUnused(
-    session: AnalysisSession,
     budget: Duration,
     referredIsUsed: Boolean,
     eligible: (file: Path, imports: Set<ImportDirective>) -> Set<ImportDirective>,
@@ -38,10 +35,6 @@ internal suspend fun ShadowWorkspace.removeImportsMadeUnused(
     val edited = editedBases().map { (file, base) ->
         EditedTexts(file, base, checkNotNull(current(file)) { "$file was edited, so it is in the Shadow Workspace" })
     }
-    /** Brings every edited file but [asked], which asking about brings there, to the text [of] gives it. */
-    suspend fun bringAll(asked: EditedTexts, of: (EditedTexts) -> TextDocument) =
-        edited.forEach { if (it !== asked) session.documentSymbols(it.file, of(it)) }
-
     // Only an import the base had can have been used before.
     val asked = edited.mapNotNull { texts ->
         val among = eligible(texts.file, texts.baseImports).takeIf { it.isNotEmpty() } ?: return@mapNotNull null
@@ -52,18 +45,19 @@ internal suspend fun ShadowWorkspace.removeImportsMadeUnused(
         unreferred.takeIf { it.isNotEmpty() }?.let { texts to it }
     }
     if (asked.isEmpty()) return ImportsMadeUnused()
-    bringAll(asked.first().first) { it.current }
-    val suspected = asked.mapNotNull { (texts, among) ->
-        val now = session.unusedImports(texts.file, texts.current, among, budget)
-        Suspected(texts, now.unused.intersect(among), now.undecided.intersect(among)).takeIf { it.suspects.isNotEmpty() || it.undecided.isNotEmpty() }
+    val suspected = states.atCurrent {
+        asked.mapNotNull { (texts, among) ->
+            val now = unusedImports(texts.file, among, budget)
+            Suspected(texts, now.unused.intersect(among), now.undecided.intersect(among)).takeIf { it.suspects.isNotEmpty() || it.undecided.isNotEmpty() }
+        }
     }
     // Most changes stop here, with no second round-trip.
     if (suspected.isEmpty()) return ImportsMadeUnused()
-    bringAll(suspected.first().texts) { it.base }
+    val atBase = states.atBase { suspected.map { unusedImports(it.texts.file, it.suspects + it.undecided, budget) } }
     val removed = mutableMapOf<Path, List<String>>()
     val unchecked = mutableMapOf<Path, List<String>>()
-    for ((texts, suspects, undecided) in suspected) {
-        val before = session.unusedImports(texts.file, texts.base, suspects + undecided, budget)
+    for ((suspect, before) in suspected.zip(atBase)) {
+        val (texts, suspects, undecided) = suspect
         val kept = suspects.intersect(before.undecided) + (undecided - before.unused)
         if (kept.isNotEmpty()) unchecked[texts.file] = texts.baseImports.filter { it in kept }.map { it.text }
         val removal = texts.current.removingImports(before.usedAmong(suspects)) ?: continue

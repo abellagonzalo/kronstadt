@@ -28,11 +28,13 @@ import kotlin.time.Duration
  *
  * It lives in the tool call's [AnalysisSession], which closes every document it opened when the call ends. A file is
  * read from disk the first time it's touched; that read is its base, which Validation compares with and whose hash
- * Write-back checks. A file the Edit creates has an empty base, and Write-back checks that it is still absent.
+ * Write-back checks. A file the Edit creates has an empty base, and Write-back checks that it is still absent. The
+ * changed files' base and current text are its [states]: every question that depends on other files' text is asked at
+ * one of them, and every call of the Edit goes through [session], so they know each file's text.
  */
 internal class ShadowWorkspace(
     private val files: FileStore,
-    private val session: AnalysisSession,
+    session: AnalysisSession,
     private val resolver: SymbolResolver,
     /** One budget for all of Validation's diagnostics: base and current text, across every touched file. */
     private val validationTimeout: Duration,
@@ -56,6 +58,16 @@ internal class ShadowWorkspace(
 
     /** In the order the Edit first touched them. */
     private val touched = linkedMapOf<Path, Touched>()
+
+    /** The Edit's base and current text of each file it changed, and the questions asked at one of them. */
+    val states = EditStates(session) { changedFiles() }
+
+    /** The tool call's session, through [states], so they know the text every call left each file at. */
+    val session: AnalysisSession = states.session
+
+    /** Each file the Edit changed so far, in the order it first touched them. */
+    private fun changedFiles(): List<ChangedFile> =
+        touched.filterValues { it.isChanged }.map { (file, it) -> ChangedFile(file, it.base, it.current, it.isCreated) }
 
     private suspend fun touch(file: Path): Touched? =
         touched[file] ?: files.readHashed(file)?.let { Touched(it.document, it.hash).also { touched[file] = it } }
@@ -98,8 +110,7 @@ internal class ShadowWorkspace(
 
     /** The Edit's Collateral Errors, once Validation passed and before Write-back (see [CollateralCheck]), within [timeout]. */
     suspend fun collateralErrors(timeout: Duration): CollateralErrors {
-        val changed = touched.filterValues { it.isChanged }.map { (file, it) -> ChangedFile(file, it.base, it.current, it.isCreated) }
-        return CollateralCheck(files, session, ::analysedAs, timeout).run(changed)
+        return CollateralCheck(files, states, ::analysedAs, timeout).run(changedFiles())
     }
 
     /** Where an Operation's Symbol Path is in the Edit's current view of the project, or why it can't be targeted there. */
@@ -296,7 +307,7 @@ internal class ShadowWorkspace(
     /**
      * Errors the Edit introduced, across every touched file: each file's base diagnostics against its current text's,
      * preferring those on its edited lines. A file's diagnostics depend on the other files' text, so every base is pulled
-     * while all files are at their base, and every current one only once all files are at their current text. [inBase]
+     * at the base Edit State, and every current one at the current one. [inBase]
      * rewrites a base diagnostic's message as it would read after the Edit (e.g. with a renamed Symbol's new name), so a
      * message that merely quotes the change isn't taken for a new error. Diagnostics the build never reports (see
      * [Validation.isSpurious]) are left out of both. All diagnostics share one [validationTimeout].
@@ -304,17 +315,14 @@ internal class ShadowWorkspace(
     suspend fun validate(inBase: (String) -> String = { it }): Validated {
         val edited = touched.filterValues { it.isChanged }.entries.toList()
         val pulled = withTimeoutOrNull(validationTimeout) {
-            // Every file at its base first: removing imports made unused may have left some at their current text. A created file is put at its empty base too, so other files' base diagnostics don't
-            // see its declarations; it had no errors before the Edit.
-            edited.forEach { (file, it) -> session.documentSymbols(file, it.base) }
-            val before = session.diagnosticsOf(edited.map { (file, it) -> file to it.base }).mapIndexed { i, diagnostics ->
+            // A created file had no errors before the Edit.
+            val before = states.atBase { diagnostics(edited.map { (file, it) -> file to it.base }) }.mapIndexed { i, diagnostics ->
                 val (file, it) = edited[i]
                 if (it.isCreated) emptyList() else Validation.withoutSpurious(file, diagnostics).map { d -> d.copy(message = inBase(d.message)) }
             }
-            // Analysing every current text first is what changes every file to it.
-            val analysed = edited.map { (file, it) -> analyse(file, it.current) }
-            val after = session.diagnosticsOf(edited.map { (file, it) -> file to it.current })
+            val after = states.atCurrent { diagnostics(edited.map { (file, it) -> file to it.current }) }
                 .mapIndexed { i, diagnostics -> Validation.withoutSpurious(edited[i].key, diagnostics) }
+            val analysed = edited.map { (file, it) -> analysedAs(file, it.current) }
             Triple(before, analysed, after)
         } ?: return Validated.Failed(ValidationFailure.TimedOut)
         val (before, analysed, after) = pulled

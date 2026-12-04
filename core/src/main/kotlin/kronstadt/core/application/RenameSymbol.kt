@@ -48,8 +48,10 @@ public class RenameSymbol(
         }
     }
 
-    private suspend fun rename(session: AnalysisSession, parsed: ParsedLookup, newName: String): RenameResult {
-        val shadow = ShadowWorkspace(files, session, resolver, validationTimeout)
+    private suspend fun rename(callSession: AnalysisSession, parsed: ParsedLookup, newName: String): RenameResult {
+        val shadow = ShadowWorkspace(files, callSession, resolver, validationTimeout)
+        // Through the Shadow Workspace, so that its Edit States know the text every call leaves each file at.
+        val session = shadow.session
         val declaration = resolver.resolve(session, parsed, shadow).getOrElse { return RenameResult.LookupFailed(it) }
         val target = declaration.analysed.file
         val node = declaration.node
@@ -77,7 +79,7 @@ public class RenameSymbol(
             is Applying.Failed -> return applying.result
         }
         val restored = restoreDroppedImports(shadow, applied.before, node.symbol.name, newName)
-        val removed = shadow.removeImportsMadeUnused(session, validationTimeout, referredIsUsed = false) { file, imports -> imports.intersect(restored[file].orEmpty()) }
+        val removed = shadow.removeImportsMadeUnused(validationTimeout, referredIsUsed = false) { file, imports -> imports.intersect(restored[file].orEmpty()) }
         return when (val validated = shadow.validate { it.replace(oldWord, newName) }) {
             is ShadowWorkspace.Validated.Passed -> shadow.writeBack()?.let { RenameResult.WriteBackFailed(it) }
                 ?: renamed(shadow, target, node, newName, applied, validated.files, removed)

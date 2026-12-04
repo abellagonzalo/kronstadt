@@ -196,6 +196,9 @@ class FakeCodeIntelligence(
     /** Documents some session analysed and that aren't closed yet. */
     val openDocuments: Set<Path> get() = open.keys
 
+    /** The text of each document some session analysed and that isn't closed yet. */
+    fun openTexts(): Map<Path, String> = open.mapValues { it.value.text }
+
     /**
      * What ADR 0003 asks of one tool call: it opened at most one session, the session ended, and it closed every
      * document it opened, so nothing is left open. [message] names the case in a failure.

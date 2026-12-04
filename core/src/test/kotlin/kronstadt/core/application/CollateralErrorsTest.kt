@@ -14,7 +14,6 @@ import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -116,19 +115,17 @@ class CollateralErrorsTest {
     }
 
     @Test
-    fun `an untouched file with no error after the Edit gets no diagnostics pulled with the changed file at its base`() = runTest {
+    fun `an untouched file with no error after the Edit gets its diagnostics pulled only once`() = runTest {
         val intelligence = intelligence(newErrors = emptyList())
 
         val result = Edit(files(), intelligence)(Replace(a, "answer", "fun answer(): String = \"1\""))
 
         assertEquals(CollateralErrors(), assertIs<EditResult.Written>(result).collateral)
-        assertEquals(listOf(answerString), intelligence.diagnosedWith.filter { it.first == root.resolve(b) }.map { it.second[root.resolve(a)] })
-        // Nor is A switched back to its base text once B's diagnostics are in.
-        assertEquals(answerString, intelligence.analysed.last { it.first == root.resolve(a) }.second.text)
+        assertEquals(1, intelligence.diagnosed.count { it == root.resolve(b) })
     }
 
     @Test
-    fun `of two untouched files, only the one the Edit broke gets its base diagnostics pulled, and only its new error is reported`() = runTest {
+    fun `of two untouched files, only the one the Edit broke gets its diagnostics pulled again, and only its new error is reported`() = runTest {
         val c = "src/C.kt"
         val files = FakeFileStore(root, mapOf(a to answer, b to caller, c to caller))
         val gone = error(2, "Unresolved reference 'gone'.")
@@ -154,14 +151,11 @@ class CollateralErrorsTest {
         val result = Edit(files, intelligence)(Replace(a, "answer", "fun answer(): String = \"1\""))
 
         assertEquals(listOf(b to mismatch), assertIs<EditResult.Written>(result).collateral.errors.map { it.file to it.message })
-        assertEquals(
-            listOf(root.resolve(b)),
-            intelligence.diagnosedWith.filter { (file, open) -> file != root.resolve(a) && open[root.resolve(a)] == answer }.map { it.first },
-        )
+        assertEquals(mapOf(root.resolve(b) to 2, root.resolve(c) to 1), intelligence.diagnosed.filter { it != root.resolve(a) }.groupingBy { it }.eachCount())
     }
 
     @Test
-    fun `an untouched file's diagnostics are pulled with every changed file at the round's text, current then base`() = runTest {
+    fun `an error an untouched file gets only from two changed files together is reported`() = runTest {
         val c = "src/C.kt"
         val other = "package c\n\nfun other(): Int = 1\n"
         val otherTwo = "package c\n\nfun other(): Int = 2\n"
@@ -186,10 +180,6 @@ class CollateralErrorsTest {
         )
 
         assertEquals(listOf(b to mismatch), assertIs<EditResult.Written>(result).collateral.errors.map { it.file to it.message })
-        assertEquals(
-            listOf(answerString to otherTwo, answer to other),
-            intelligence.diagnosedWith.filter { it.first == root.resolve(b) }.map { (_, open) -> open[root.resolve(a)] to open[root.resolve(c)] },
-        )
     }
 
     @Test
@@ -258,27 +248,6 @@ class CollateralErrorsTest {
         assertEquals(callers.take(10), collateral.errors.map { it.file })
         assertEquals(10, collateral.moreErrors)
         assertEquals(callers.take(20).map(root::resolve).toSet(), intelligence.diagnosed.filterNot { it == root.resolve(a) }.toSet())
-    }
-
-    @Test
-    fun `the untouched files' diagnostics are pulled concurrently, at most 4 at a time`() = runTest {
-        val callers = (1..20).map { "src/C$it.kt" }
-        val files = FakeFileStore(root, mapOf(a to answer) + callers.associateWith { caller })
-        var inFlight = 0
-        var peak = 0
-        val intelligence = intelligence(
-            references = callers.map { SourceLocation(root.resolve(it), range(4, 17, 23)) },
-            beforeDiagnostics = {
-                peak = maxOf(peak, ++inFlight)
-                delay(100.milliseconds)
-                inFlight--
-            },
-        )
-
-        val result = Edit(files, intelligence)(Replace(a, "answer", "fun answer(): String = \"1\""))
-
-        assertEquals(callers.take(10), assertIs<EditResult.Written>(result).collateral.errors.map { it.file })
-        assertEquals(4, peak)
     }
 
     @Test

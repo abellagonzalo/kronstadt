@@ -14,7 +14,6 @@ import kronstadt.core.domain.SymbolTree
 import kronstadt.core.domain.TextDocument
 import kronstadt.core.domain.Validation
 import kronstadt.core.domain.namePosition
-import kronstadt.core.port.AnalysisSession
 import kronstadt.core.port.FileStore
 import java.nio.file.Path
 import kotlin.time.Duration
@@ -23,14 +22,13 @@ import kotlin.time.Duration
 internal data class ChangedFile(val file: Path, val base: TextDocument, val current: TextDocument, val created: Boolean)
 
 /**
- * Looks for an Edit's Collateral Errors (see [CollateralErrors]) once Validation passed, before Write-back, in the Edit's
- * [session]. Only an Edit that changed the header of a Symbol that existed before it, or that added a direct subtype of a
- * sealed type that existed before it, is checked: the files that used such a Symbol or sealed type before the Edit, other
- * than the changed ones, each once and at most [CollateralErrors.MAX_FILES] in all, get their diagnostics pulled once
- * every changed file is at its current text. Only errors the Edit added are reported, so only the files with an error
- * then get their diagnostics pulled again, with every changed file back at its base text, to tell those errors apart as
- * Validation does (#223). The check has its own [timeout], and neither running out of it nor
- * failing fails the Edit.
+ * Looks for an Edit's Collateral Errors (see [CollateralErrors]) once Validation passed, before Write-back, asking at the
+ * Edit's [states]. Only an Edit that changed the header of a Symbol that existed before it, or that added a direct subtype
+ * of a sealed type that existed before it, is checked: the files that used such a Symbol or sealed type before the Edit
+ * (its Usages at the base Edit State), other than the changed ones, each once and at most [CollateralErrors.MAX_FILES] in
+ * all, get their diagnostics pulled at the current Edit State. Only errors the Edit added are reported, so only the files
+ * with an error then get their diagnostics pulled again, at the base Edit State, to tell those errors apart as Validation
+ * does (#223). The check has its own [timeout], and neither running out of it nor failing fails the Edit.
  *
  * A header is what the language server shows of a Symbol: its kind, receiver, parameters and type. A new subtype is a
  * class-like Symbol whose path doesn't resolve in its file's base text (or in a file the Edit created), and its direct
@@ -40,7 +38,7 @@ internal data class ChangedFile(val file: Path, val base: TextDocument, val curr
  */
 internal class CollateralCheck(
     private val files: FileStore,
-    private val session: AnalysisSession,
+    private val states: EditStates,
     /** A file analysed with a text, possibly known already. */
     private val analysed: suspend (Path, TextDocument) -> AnalysedFile,
     private val timeout: Duration,
@@ -62,24 +60,18 @@ internal class CollateralCheck(
         }
         val sealedExtended = sealedSupertypesOfNewSymbols(changed)
         if (withChangedHeaders.isEmpty() && sealedExtended.isEmpty()) return CollateralErrors()
-        // Every changed file back at its base text: Usages are of the code as it was before the Edit.
-        changed.forEach { session.documentSymbols(it.file, it.base) }
         val changedFiles = changed.map { it.file }.toSet()
-        val using = (withChangedHeaders + sealedExtended).distinct()
-            .flatMap { session.references(it.file, it.base, it.namePosition) }
+        // Usages of the code as it was before the Edit.
+        val using = states.atBase { (withChangedHeaders + sealedExtended).distinct().flatMap { references(it.file, it.base, it.namePosition) } }
             .map { it.file }
             .distinct()
             .filter { it !in changedFiles && AnalysedFile.isKotlin(it) && files.resolve(it.toString()) == it }
             .mapNotNull { file -> files.read(file)?.let { file to it } }
         val checked = using.take(CollateralErrors.MAX_FILES)
-        // Analysing every current text is what changes every changed file to it.
-        changed.forEach { session.documentSymbols(it.file, it.current) }
-        val after = session.diagnosticsOf(checked).mapIndexed { i, diagnostics -> Validation.withoutSpurious(checked[i].first, diagnostics) }
-        // Only new errors are reported, so a file without one now needs no base diagnostics. Write-back re-syncs every
-        // file it writes, so leaving the changed files at their base text is fine.
+        val after = states.atCurrent { diagnostics(checked) }.mapIndexed { i, diagnostics -> Validation.withoutSpurious(checked[i].first, diagnostics) }
+        // Only new errors are reported, so a file without one now needs no base diagnostics.
         val withErrorsNow = checked.zip(after).filter { (_, now) -> now.any { it.severity == Severity.ERROR } }
-        if (withErrorsNow.isNotEmpty()) changed.forEach { session.documentSymbols(it.file, it.base) }
-        val pulledAtBase = session.diagnosticsOf(withErrorsNow.map { it.first })
+        val pulledAtBase = states.atBase { diagnostics(withErrorsNow.map { it.first }) }
         val errors = withErrorsNow.zip(pulledAtBase).flatMap { (withError, atBase) ->
             val (file, document) = withError.first
             val now = withError.second
@@ -113,11 +105,9 @@ internal class CollateralCheck(
                 .flatMap { node -> DeclarationHead.supertypes(file.current, node.symbol).map { file to it } }
         }
         if (added.isEmpty()) return emptyList()
-        // Every changed file at its current text, where the added Symbols' supertypes resolve.
-        changed.forEach { session.documentSymbols(it.file, it.current) }
         val byFile = changed.associateBy { it.file }
-        return added
-            .flatMap { (file, name) -> session.definition(file.file, file.current, name) }
+        // At the current Edit State, where the added Symbols' supertypes resolve.
+        return states.atCurrent { added.flatMap { (file, name) -> definition(file.file, file.current, name) } }
             .filterIsInstance<Definition.InSource>()
             .map { it.location }
             .distinct()
