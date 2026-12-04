@@ -177,7 +177,7 @@ public class Edit(
             val read = shadow.baseHashes()
             bases.entries.firstOrNull { (file, hash) -> file in read && read[file] != hash }
                 ?.let { return@session Settled(EditResult.WriteBackFailed(WriteBackFailure.ChangedOnDisk(files.display(it.key))), Settlement.Drop) }
-            val cleanup = shadow.removeImportsMadeUnused(session, validationTimeout, referredIsUsed = true) { file, imports -> imports - listed[file].orEmpty() }
+            val cleanup = shadow.removeImportsMadeUnused(validationTimeout, referredIsUsed = true) { file, imports -> imports - listed[file].orEmpty() }
             val removed = cleanup.removed.mapKeys { files.display(it.key) }
             val unchecked = cleanup.unchecked.mapKeys { files.display(it.key) }
             when (val validated = shadow.validate()) {

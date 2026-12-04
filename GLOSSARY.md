@@ -44,6 +44,10 @@ _Avoid_: action, command, step
 Kronstadt's in-memory copy of the files one edit touches, which the language server sees and validates before Write-back. It is how the edit sees the project so far: the files it touched as its earlier Operations left them, and every other file as it is on disk. Each Operation's Symbol Path is looked up in that view. It lasts only as long as that edit.
 _Avoid_: shadow file system, in-memory buffer, working memory copy
 
+**Edit State**:
+One of the two texts at which every file an Edit changed is put in the code intelligence: the base, as read from disk (empty for a file the Edit creates), or the current text, as the Edit's Operations left it. A file's diagnostics, Unused Imports, references and definitions depend on the other files' text, so Validation, the Unused Import cleanup and the collateral check ask each question at one Edit State, with every changed file at it.
+_Avoid_: round, snapshot, sync state
+
 **Validation**:
 Checking the Shadow Workspace for errors the edit introduced in the files it touched, before Write-back. A failed Validation rejects the whole edit. Errors in other files are Collateral Errors.
 _Avoid_: check, lint, verify
