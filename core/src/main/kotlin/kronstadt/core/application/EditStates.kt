@@ -30,7 +30,7 @@ internal const val MAX_CONCURRENT_PULLS = 4
 
 /**
  * An Edit's two Edit States, and the questions asked at one of them (#243). A file's diagnostics, Unused Imports,
- * references and definitions depend on the text of the other open documents, so a question at the base ([atBase]) or at
+ * Usages and definitions depend on the text of the other open documents, so a question at the base ([atBase]) or at
  * the current text ([atCurrent]) is answered only once every file the Edit changed, [edited] as the Edit has them now, is
  * at that text in the code intelligence. A created file's base is empty, so other files don't see its declarations there.
  *

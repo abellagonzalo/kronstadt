@@ -45,7 +45,7 @@ Kronstadt's in-memory copy of the files one edit touches, which the language ser
 _Avoid_: shadow file system, in-memory buffer, working memory copy
 
 **Edit State**:
-One of the two texts at which every file an Edit changed is put in the code intelligence: the base, as read from disk (empty for a file the Edit creates), or the current text, as the Edit's Operations left it. A file's diagnostics, Unused Imports, references and definitions depend on the other files' text, so Validation, the Unused Import cleanup and the collateral check ask each question at one Edit State, with every changed file at it.
+One of the two texts at which every file an Edit changed is put in the code intelligence: the base, as read from disk (empty for a file the Edit creates), or the current text, as the Edit's Operations left it. A file's diagnostics, Unused Imports, Usages and definitions depend on the other files' text, so Validation, the Unused Import cleanup and the collateral check ask each question at one Edit State, with every changed file at it.
 _Avoid_: round, snapshot, sync state
 
 **Validation**:
