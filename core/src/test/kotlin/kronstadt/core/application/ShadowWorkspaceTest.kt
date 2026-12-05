@@ -476,6 +476,19 @@ class ShadowWorkspaceTest {
     }
 
     @Test
+    fun `a pinned file that changes on disk after the replay read it is caught by Write-back, and nothing is written`() {
+        val files = FakeFileStore(root, mapOf(a to source))
+
+        shadow(files, twoFiles(), pinned = mapOf(a to ContentHash(source))) {
+            replace(a, "one", "fun one(): Int = \"1\"")
+            files.writeOutside(a, "// theirs\n")
+
+            assertEquals(ShadowWorkspace.Finished.WriteBackFailed(WriteBackFailure.ChangedOnDisk(a)), finished())
+        }
+        assertEquals(emptyList(), files.written)
+    }
+
+    @Test
     fun `pinned files unchanged on disk, read or not, let the change be written`() {
         val files = FakeFileStore(root, mapOf(a to source, b to other))
 
