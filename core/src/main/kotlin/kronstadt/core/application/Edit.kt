@@ -2,20 +2,14 @@ package kronstadt.core.application
 
 import kronstadt.core.domain.AnalysedFile
 import kronstadt.core.domain.Create
-import kronstadt.core.domain.Delete
 import kronstadt.core.domain.EditIn
-import kronstadt.core.domain.FileLayout
 import kronstadt.core.domain.ImportDirective
-import kronstadt.core.domain.InsertAfter
-import kronstadt.core.domain.InsertBefore
 import kronstadt.core.domain.Operation
-import kronstadt.core.domain.Position
 import kronstadt.core.domain.PreferredOverFunctions
 import kronstadt.core.domain.Readiness
-import kronstadt.core.domain.Replace
 import kronstadt.core.domain.Snippet
+import kronstadt.core.domain.Splice
 import kronstadt.core.domain.SymbolCandidate
-import kronstadt.core.domain.TextDocument
 import kronstadt.core.domain.addingImports
 import kronstadt.core.domain.Validation
 import kronstadt.core.port.CodeIntelligence
@@ -78,14 +72,7 @@ public class Edit(
                 ImportDirective.parse(raw).getOrElse { return failed(index, OperationFailure.InvalidImport(raw)) }
             }
         }
-        combined.forEachIndexed { index, operation ->
-            val inserted = when (operation) {
-                is InsertBefore -> operation.code
-                is InsertAfter -> operation.code
-                else -> return@forEachIndexed
-            }
-            if (inserted.isBlank()) return failed(index, OperationFailure.BlankCode)
-        }
+        combined.forEachIndexed { index, operation -> if (Splice.blankCode(operation)) return failed(index, OperationFailure.BlankCode) }
         val readiness = intelligence.awaitReady(readinessTimeout)
         if (readiness is Readiness.NotReady) return Settled(EditResult.NotReady(readiness), Settlement.Restore)
         return intelligence.session { session ->
@@ -126,9 +113,8 @@ public class Edit(
     }
 
     /**
-     * Changes the lines around the span of [operation]'s Symbol, as the Shadow Workspace locates it; new code is
-     * re-indented to the span's column, except an [EditIn]'s. An [EditIn] without a Symbol works on its whole file
-     * instead, and a [Create] makes one.
+     * Makes [operation]'s change (see [Splice.of]) around the span of its Symbol, as the Shadow Workspace locates it. An
+     * [EditIn] without a Symbol works on its whole file instead, and a [Create] makes one.
      */
     private suspend fun apply(shadow: ShadowWorkspace, operation: Operation, parsed: ParsedLookup?): Applied {
         if (parsed == null) return if (operation is Create) create(shadow, operation) else applyToFile(shadow, operation as EditIn)
@@ -136,48 +122,29 @@ public class Edit(
             is ShadowWorkspace.Located.Found -> located
             is ShadowWorkspace.Located.Failed -> return Applied.Failed(located.failure)
         }
-        val file = found.file
-        val document = found.document
-        val span = found.span
-        val prefix = FileLayout.indentOf(document.line(span.firstLine))
-        fun reindented(code: String) = FileLayout.of(document).reindent(code, prefix).lines()
-        val replacement = when (operation) {
-            is Create -> error("a create has no Symbol Path")
-            is Replace -> span.replacedBy(reindented(operation.code))
-            is InsertBefore -> span.siblingBefore(reindented(operation.code))
-            is InsertAfter -> span.siblingAfter(reindented(operation.code))
-            is EditIn -> return applySplice(
-                shadow, file, Splice.inSpan(document, span.firstLine..span.lastLine, operation), EditInScope(found.canonical, files.display(file), found.preferred),
-            )
-            is Delete -> span.deletion(document)
-        }
-        shadow.replaceLines(file, replacement.lines, replacement.newLines)
-        return Applied.Done(file)
+        val scope = EditInScope(found.canonical, files.display(found.file), found.preferred)
+        return applySplice(shadow, found.file, Splice.of(found.document, found.span, operation), scope)
     }
 
-    /**
-     * An [EditIn] on a whole file: its span is the whole text. The lines replaced are the innermost Symbol Span holding
-     * the lines it changes, as an [EditIn] on that Symbol would replace (#62, #129), or only those lines outside any
-     * Symbol (see [Splice.Done.narrowed] for lines only inserted or deleted).
-     */
+    /** An [EditIn] on a whole file: the lines it replaces are narrowed to the Symbol it edits, if any (see [Splice.inFile]). */
     private suspend fun applyToFile(shadow: ShadowWorkspace, operation: EditIn): Applied {
         val path = checkNotNull(operation.file) { "an edit_in without a symbol has a file" }
         val file = shadow.fileNamed(path).getOrElse { return Applied.Failed(OperationFailure.LookupFailed(it)) }
         val analysed = shadow.analysed(file) ?: return Applied.Failed(OperationFailure.LookupFailed(LookupFailure.FileNotFound(path)))
-        val document = analysed.document
-        // Lines outside the document (before the first, after the last) lie in no Symbol Span.
-        val splice = Splice.inFile(document, operation) { held -> analysed.innermostSpanHolding(held)?.let { it.firstLine..it.lastLine } }
-        return applySplice(shadow, file, splice, EditInScope(null, files.display(file)))
+        return applySplice(shadow, file, Splice.inFile(analysed, operation), EditInScope(null, files.display(file)))
     }
 
-    /** Makes [splice]'s change to [file], or fails the `edit_in` whose `old` was looked for in [scope]. */
-    private fun applySplice(shadow: ShadowWorkspace, file: Path, splice: Splice, scope: EditInScope): Applied {
-        when (splice) {
-            is Splice.Done -> shadow.replaceLines(file, splice.lines, splice.newLines)
-            is Splice.NotExactlyOnce -> return Applied.Failed(OperationFailure.NotExactlyOnce(scope, splice.miss))
-            is Splice.StartsInIndentation -> return Applied.Failed(OperationFailure.StartsInIndentation(scope, splice.line + 1))
+    /**
+     * Makes [result]'s change to [file], or fails the Operation: an `edit_in` whose `old` was looked for in [scope], its
+     * line made 1-based.
+     */
+    private fun applySplice(shadow: ShadowWorkspace, file: Path, result: Splice.Result, scope: EditInScope): Applied = when (result) {
+        is Splice.Result.Done -> {
+            shadow.replaceLines(file, result.replacement.lines, result.replacement.newLines)
+            Applied.Done(file)
         }
-        return Applied.Done(file)
+        is Splice.Result.NotExactlyOnce -> Applied.Failed(OperationFailure.NotExactlyOnce(scope, result.miss))
+        is Splice.Result.StartsInIndentation -> Applied.Failed(OperationFailure.StartsInIndentation(scope, result.line + 1))
     }
 
     /** A [Create]: a Kotlin file in the project that neither exists nor was touched earlier in the Edit, with its code as text. */
@@ -197,82 +164,6 @@ public class Edit(
         val document = checkNotNull(shadow.current(file)) { "$file was applied to, so it is in the Shadow Workspace" }
         val splice = document.addingImports(imports) ?: return
         shadow.replaceLines(file, splice.lines, splice.newLines)
-    }
-
-    /** [EditIn]'s change to a document: whole [lines] (0-based) to replace with [newLines]. */
-    private sealed interface Splice {
-        data class Done(val lines: IntRange, val newLines: List<String>) : Splice {
-            /**
-             * This splice cut to the lines it changes, which may be none (a pure insertion), then widened to the lines
-             * [holding] gives for the lines that must lie in one Symbol Span for it to count as that Symbol's edit, or none
-             * wider if it gives null. The text it leaves is the same.
-             *
-             * Lines only inserted or deleted, where the other side is all shared lines, could as well be placed anywhere
-             * from the earliest place the shared lines below them allow to the latest the shared lines above them allow:
-             * every such place must lie in the span, and lines only inserted also the lines on both sides of them. They
-             * are placed at the latest, as agents add code after the lines they quote.
-             */
-            fun narrowed(document: TextDocument, holding: (IntRange) -> IntRange?): Done {
-                val before = lines.map(document::line)
-                val shorter = minOf(before.size, newLines.size)
-                val prefix = sharedLines(before, newLines, shorter)
-                val suffix = sharedLines(before.asReversed(), newLines.asReversed(), shorter)
-                val pure = prefix + suffix >= shorter
-                val kept = if (pure) shorter - prefix else suffix
-                val beforeEnd = before.size - kept
-                val changed = (lines.first + prefix) until (lines.first + beforeEnd)
-                val earliest = lines.first + if (pure) maxOf(0, shorter - suffix) else prefix
-                val held = if (changed.isEmpty()) (earliest - 1)..changed.first else earliest until changed.last + 1
-                val widened = holding(held) ?: changed
-                val written = newLines.subList(prefix, newLines.size - kept)
-                return Done(
-                    widened,
-                    (widened.first until changed.first).map(document::line) + written + (changed.last + 1..widened.last).map(document::line),
-                )
-            }
-
-            /** How many of the first [most] lines [a] and [b] share, from their start. */
-            private fun sharedLines(a: List<String>, b: List<String>, most: Int): Int =
-                (0 until most).firstOrNull { a[it] != b[it] } ?: most
-        }
-        /** `old` doesn't occur exactly once: [miss] says how often and where. */
-        data class NotExactlyOnce(val miss: Snippet.Miss) : Splice
-        /** `old` starts inside [line]'s (0-based) indentation: after some of its leading whitespace, not all of it. */
-        data class StartsInIndentation(val line: Int) : Splice
-
-        companion object {
-            /** In a Symbol Span, [span] (0-based lines): the whole span is replaced, so it is what Validation and the result see as edited. */
-            fun inSpan(document: TextDocument, span: IntRange, operation: EditIn): Splice = of(document, span, operation) { span }
-
-            /**
-             * In a whole file: the lines the splice changes, widened to those [holding] gives for them (see
-             * [Done.narrowed]; null: none wider), are replaced, so they are what Validation and the result see as edited
-             * (#129).
-             */
-            fun inFile(document: TextDocument, operation: EditIn, holding: (IntRange) -> IntRange?): Splice =
-                when (val splice = of(document, 0 until document.lineCount, operation) { it }) {
-                    is Done -> splice.narrowed(document, holding)
-                    else -> splice
-                }
-
-            /** Replaces the one occurrence of the Operation's `old` within [scope] lines of [document], in the [replaced] lines (given the occurrence's). */
-            private fun of(document: TextDocument, scope: IntRange, operation: EditIn, replaced: (IntRange) -> IntRange): Splice {
-                val text = document.text
-                val start = document.offsetOf(Position(scope.first, 0))
-                val end = document.offsetOf(Position(scope.last, Int.MAX_VALUE))
-                val match = when (val found = Snippet.find(document, operation.old, start until end)) {
-                    is Snippet.Match -> found.range
-                    is Snippet.Miss -> return NotExactlyOnce(found)
-                }
-                val at = document.positionOf(match.first)
-                if (FileLayout.isInsideIndent(document.line(at.line), at.character)) return StartsInIndentation(at.line)
-                val lines = replaced(at.line..document.positionOf(match.last + 1).line)
-                val linesStart = document.offsetOf(Position(lines.first, 0))
-                val linesEnd = document.offsetOf(Position(lines.last, Int.MAX_VALUE))
-                val spliced = text.substring(linesStart, match.first) + operation.new + text.substring(match.last + 1, linesEnd)
-                return Done(lines, spliced.lines())
-            }
-        }
     }
 }
 
