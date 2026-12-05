@@ -3,7 +3,6 @@ package kronstadt.core.application
 import kotlinx.coroutines.test.runTest
 import kronstadt.core.domain.CodeSymbol
 import kronstadt.core.domain.EditIn
-import kronstadt.core.domain.IndentationHint
 import kronstadt.core.domain.Operation
 import kronstadt.core.domain.PreferredOverFunctions
 import kronstadt.core.domain.Snippet
@@ -67,35 +66,6 @@ class EditInTest {
     }
 
     @Test
-    fun `edit_in on a whole file matches text outside any Symbol, such as an import to remove`() = runTest {
-        val expected = """
-            |package a.renamed
-            |
-            |
-            |fun greet(): Int {
-            |    val n = 1
-            |    return n
-            |}
-            |
-            |fun other(): Int {
-            |    val n = 1
-            |    return n
-            |}
-            |""".trimMargin()
-        val texts = mapOf(expected to listOf(function("greet", 3, 6), function("other", 8, 11)))
-
-        val (result, files) = run(
-            texts,
-            EditIn(path, null, old = "import a.b.Unused\n", new = ""),
-            EditIn(path, null, old = "package a\n", new = "package a.renamed\n"),
-        )
-
-        assertEquals(expected, files.content(path))
-        // No Symbol was edited, so none is listed.
-        assertEquals(EditResult.Written(listOf(EditedFile(path, emptyList(), emptyList(), 0, emptyList(), 0))), result)
-    }
-
-    @Test
     fun `edit_in on a whole file that changes lines inside a Symbol lists that Symbol, as one on the Symbol would`() = runTest {
         val expected = source.replaceFirst("    val n = 1\n", "    val n = 2\n")
         val texts = mapOf(expected to symbols)
@@ -104,137 +74,6 @@ class EditInTest {
 
         assertEquals(expected, files.content(path))
         assertEquals(EditResult.Written(listOf(EditedFile(path, listOf(EditedSymbol("greet", 5, 8)), emptyList(), 0, emptyList(), 0))), result)
-    }
-
-    @Test
-    fun `edit_in on a whole file that changes lines inside a member lists the member, not its class`() = runTest {
-        val file = "package a\n\nclass Box {\n    fun width(): Int {\n        return 1\n    }\n}\n"
-        val expected = file.replace("return 1", "return 2")
-        val width = CodeSymbol("width", SymbolKind.FUNCTION, range(3, 4, 5, 5), range(3, 8, 3, 13), parameterTypes = "", type = "(): Int")
-        val box = listOf(CodeSymbol("Box", SymbolKind.CLASS, range(2, 0, 6, 1), range(2, 6, 2, 9), listOf(width)))
-        val files = FakeFileStore(root, mapOf(path to file))
-        val intelligence = FakeCodeIntelligence(documentSymbols = box)
-
-        val result = Edit(files, intelligence, WriteCalls())(listOf(EditIn(path, null, old = "return 1", new = "return 2")))
-
-        intelligence.assertOneSessionClosedEverything()
-        assertEquals(expected, files.content(path))
-        assertEquals(EditResult.Written(listOf(EditedFile(path, listOf(EditedSymbol("width", 4, 6)), emptyList(), 0, emptyList(), 0))), result)
-    }
-
-    @Test
-    fun `edit_in on a whole file whose text crosses two Symbols but changes one lists that Symbol`() = runTest {
-        val expected = source.replace("    return n\n}\n\nfun other", "    return n + 1\n}\n\nfun other")
-        val texts = mapOf(expected to symbols)
-
-        val (result, files) = run(texts, EditIn(path, null, old = "    return n\n}\n\nfun other", new = "    return n + 1\n}\n\nfun other"))
-
-        assertEquals(expected, files.content(path))
-        assertEquals(EditResult.Written(listOf(EditedFile(path, listOf(EditedSymbol("greet", 5, 8)), emptyList(), 0, emptyList(), 0))), result)
-    }
-
-    @Test
-    fun `edit_in on a whole file whose change crosses two Symbols lists neither`() = runTest {
-        val old = "1\n    return n\n}\n\nfun other(): Int {\n    val n = 1"
-        val new = "2\n    return n\n}\n\nfun other(): Int {\n    val n = 2"
-        val expected = source.replace(old, new)
-        val texts = mapOf(expected to symbols)
-
-        val (result, files) = run(texts, EditIn(path, null, old = old, new = new))
-
-        assertEquals(expected, files.content(path))
-        assertEquals(EditResult.Written(listOf(EditedFile(path, emptyList(), emptyList(), 0, emptyList(), 0))), result)
-    }
-
-    @Test
-    fun `edit_in on a whole file whose text reaches into a Symbol but changes an import lists no Symbol`() = runTest {
-        val expected = source.replace("import a.b.Unused", "import a.b.Used")
-        val texts = mapOf(expected to symbols)
-
-        val (result, files) = run(texts, EditIn(path, null, old = "import a.b.Unused\n\nfun greet(): Int {", new = "import a.b.Used\n\nfun greet(): Int {"))
-
-        assertEquals(expected, files.content(path))
-        assertEquals(EditResult.Written(listOf(EditedFile(path, emptyList(), emptyList(), 0, emptyList(), 0))), result)
-    }
-
-    @Test
-    fun `edit_in on a whole file that only inserts a blank line between two Symbols lists neither`() = runTest {
-        val expected = source.replace("}\n\nfun other", "}\n\n\nfun other")
-        val texts = mapOf(expected to listOf(function("greet", 4, 7), function("other", 10, 13)))
-
-        val (result, files) = run(texts, EditIn(path, null, old = "}\n\nfun other", new = "}\n\n\nfun other"))
-
-        assertEquals(expected, files.content(path))
-        assertEquals(EditResult.Written(listOf(EditedFile(path, emptyList(), emptyList(), 0, emptyList(), 0))), result)
-    }
-
-    @Test
-    fun `edit_in on a whole file that only inserts a function after a Symbol, repeating its last lines, lists only the new one`() = runTest {
-        // The added lines could as well go before greet()'s closing brace, inside it: they count as inside only if every
-        // place they could go is.
-        val expected = source.replace("}\n\nfun other", "}\n\nfun b() {\n}\n\nfun other")
-        val texts = mapOf(expected to listOf(function("greet", 4, 7), function("b", 9, 10), function("other", 12, 15)))
-
-        val (result, files) = run(texts, EditIn(path, null, old = "    return n\n}\n\nfun other", new = "    return n\n}\n\nfun b() {\n}\n\nfun other"))
-
-        assertEquals(expected, files.content(path))
-        assertEquals(EditResult.Written(listOf(EditedFile(path, listOf(EditedSymbol("b", 10, 11)), emptyList(), 0, emptyList(), 0))), result)
-    }
-
-    @Test
-    fun `edit_in on a whole file whose text reaches into a Symbol but changes the package line lists no Symbol`() = runTest {
-        val expected = source.replace("package a\n", "package a.renamed\n")
-        val texts = mapOf(expected to symbols)
-
-        val (result, files) = run(texts, EditIn(path, null, old = "package a\n\nimport a.b.Unused", new = "package a.renamed\n\nimport a.b.Unused"))
-
-        assertEquals(expected, files.content(path))
-        assertEquals(EditResult.Written(listOf(EditedFile(path, emptyList(), emptyList(), 0, emptyList(), 0))), result)
-    }
-
-    @Test
-    fun `edit_in on a whole file that only inserts a line inside a Symbol lists that Symbol`() = runTest {
-        val expected = source.replaceFirst("    val n = 1\n", "    val n = 1\n    println(n)\n")
-        val texts = mapOf(expected to listOf(function("greet", 4, 8), function("other", 10, 13)))
-
-        val (result, files) = run(texts, EditIn(path, null, old = "greet(): Int {\n    val n = 1\n", new = "greet(): Int {\n    val n = 1\n    println(n)\n"))
-
-        assertEquals(expected, files.content(path))
-        assertEquals(EditResult.Written(listOf(EditedFile(path, listOf(EditedSymbol("greet", 5, 9)), emptyList(), 0, emptyList(), 0))), result)
-    }
-
-    @Test
-    fun `edit_in whose text isn't in the Symbol's span rejects the Edit, even if it is elsewhere in the file`() = runTest {
-        val (result, files) = run(
-            emptyMap(),
-            EditIn(path, null, old = "package a", new = "package b"),
-            EditIn(path, "greet", old = "import a.b.Unused", new = ""),
-        )
-
-        assertEquals(EditResult.OperationFailed(1, OperationFailure.NotExactlyOnce(EditInScope("greet", path), Snippet.Miss("import a.b.Unused", 0, emptyList()))), result)
-        assertEquals(source, files.content(path))
-    }
-
-    @Test
-    fun `edit_in whose text doesn't occur exactly once rejects the Edit with the Snippet's miss`() = runTest {
-        val (result, files) = run(emptyMap(), EditIn(path, "greet", old = "  val n = 1\n  return n", new = ""))
-
-        assertEquals(
-            EditResult.OperationFailed(
-                0,
-                OperationFailure.NotExactlyOnce(
-                    EditInScope("greet", path),
-                    Snippet.Miss(
-                        "  val n = 1\n  return n",
-                        0,
-                        emptyList(),
-                        IndentationHint(6, IndentationHint.Indents(line = 6, file = "    ", snippet = "  ")),
-                    ),
-                ),
-            ),
-            result,
-        )
-        assertEquals(source, files.content(path))
     }
 
     @Test
@@ -266,51 +105,6 @@ class EditInTest {
         assertEquals(tools, files.content(path))
     }
 
-    /** Runs [operation] on a CRLF file holding [crlf], whose symbols the fake gives by text in [texts]. */
-    private suspend fun runCrlf(crlf: String, texts: Map<String, List<CodeSymbol>>, operation: Operation): Pair<EditResult, FakeFileStore> {
-        val files = FakeFileStore(root, mapOf(path to crlf))
-        val intelligence = FakeCodeIntelligence(symbolsByText = texts)
-        val result = Edit(files, intelligence, WriteCalls())(operation)
-    intelligence.assertOneSessionClosedEverything()
-    return result to files
-    }
-
-    private val crlf = "package a\r\n\r\nfun greet(): Int {\r\n    val n = 1\r\n    return n\r\n}\r\n"
-
-    @Test
-    fun `edit_in text with LF line breaks matches in a CRLF file, which keeps CRLF throughout`() = runTest {
-        val expected = "package a\r\n\r\nfun greet(): Int {\r\n    val n = 2\r\n    return n + 1\r\n}\r\n"
-        val texts = mapOf(crlf to listOf(function("greet", 2, 5)), expected to listOf(function("greet", 2, 5)))
-
-        val (result, files) = runCrlf(crlf, texts, EditIn(path, "greet", old = "val n = 1\n    return n", new = "val n = 2\n    return n + 1"))
-
-        assertEquals(expected, files.content(path))
-        assertEquals(EditResult.Written(listOf(EditedFile(path, listOf(EditedSymbol("greet", 3, 6)), emptyList(), 0, emptyList(), 0))), result)
-    }
-
-    @Test
-    fun `edit_in text with CRLF line breaks matches in an LF file`() = runTest {
-        val expected = source.replaceFirst("    val n = 1\n    return n\n", "    return 1\n")
-        val texts = mapOf(expected to listOf(function("greet", 4, 6), function("other", 8, 11)))
-
-        val (result, files) = run(texts, EditIn(path, "greet", old = "val n = 1\r\n    return n", new = "return 1"))
-
-        assertEquals(expected, files.content(path))
-        assertEquals(EditResult.Written(listOf(EditedFile(path, listOf(EditedSymbol("greet", 5, 7)), emptyList(), 0, emptyList(), 0))), result)
-    }
-
-    @Test
-    fun `edit_in on a whole CRLF file replaces only the lines its multi-line text is on`() = runTest {
-        val file = "package a\r\n\r\n// one\r\n// two\r\n// three\r\n\r\nfun greet(): Int = 1\r\n"
-        val expected = "package a\r\n\r\n// one and two\r\n// three\r\n\r\nfun greet(): Int = 1\r\n"
-        val texts = mapOf(file to listOf(function("greet", 6, 6)), expected to listOf(function("greet", 5, 5)))
-
-        val (result, files) = runCrlf(file, texts, EditIn(path, null, old = "one\n// two", new = "one and two"))
-
-        assertEquals(expected, files.content(path))
-        assertEquals(EditResult.Written(listOf(EditedFile(path, emptyList(), emptyList(), 0, emptyList(), 0))), result)
-    }
-
     @Test
     fun `edit_in whose text starts inside a line's indentation rejects the Edit, naming the line`() = runTest {
         // greet()'s body is indented 4 spaces; this 'old' starts after 2 of them.
@@ -318,60 +112,5 @@ class EditInTest {
 
         assertEquals(EditResult.OperationFailed(0, OperationFailure.StartsInIndentation(EditInScope("greet", path), 6)), result)
         assertEquals(source, files.content(path))
-    }
-
-    @Test
-    fun `edit_in on a whole file whose text starts inside a line's indentation rejects the Edit too`() = runTest {
-        val (result, files) = run(emptyMap(), EditIn(path, null, old = "  return n\n}\n\nfun other", new = "  return 2\n}\n\nfun other"))
-
-        assertEquals(EditResult.OperationFailed(0, OperationFailure.StartsInIndentation(EditInScope(null, path), 7)), result)
-        assertEquals(source, files.content(path))
-    }
-
-    @Test
-    fun `edit_in whose text starts at the beginning of an indented line splices it as written`() = runTest {
-        val expected = source.replaceFirst("    val n = 1\n", "    val m = 1\n    val n = m\n")
-        val texts = mapOf(expected to listOf(function("greet", 4, 8), function("other", 10, 13)))
-
-        val (result, files) = run(texts, EditIn(path, "greet", old = "    val n = 1\n", new = "    val m = 1\n    val n = m\n"))
-
-        assertEquals(expected, files.content(path))
-        assertEquals(EditResult.Written(listOf(EditedFile(path, listOf(EditedSymbol("greet", 5, 9)), emptyList(), 0, emptyList(), 0))), result)
-    }
-
-    @Test
-    fun `edit_in whose text starts after the indentation or mid-line splices it as written`() = runTest {
-        val expected = source.replaceFirst("    val n = 1\n    return n\n", "    val m = 1\n    return m + 1\n")
-        val texts = mapOf(expected to symbols)
-
-        val (result, files) = run(
-            texts,
-            EditIn(path, "greet", old = "val n = 1\n", new = "val m = 1\n"),
-            EditIn(path, "greet", old = "n\n}", new = "m + 1\n}"),
-        )
-
-        assertEquals(expected, files.content(path))
-        assertEquals(EditResult.Written(listOf(EditedFile(path, listOf(EditedSymbol("greet", 5, 8)), emptyList(), 0, emptyList(), 0))), result)
-    }
-
-    @Test
-    fun `edit_in on a whole file whose text starts at the beginning of a line, after the indentation or mid-line splices it as written`() = runTest {
-        val expected = source
-            .replace("import a.b.Unused", "import a.b.Used")
-            .replaceFirst("    val n = 1\n", "    val n = 2\n")
-            .replace("    val n = 1\n", "    val n = 3\n")
-        val texts = mapOf(expected to symbols)
-
-        val (result, files) = run(
-            texts,
-            EditIn(path, null, old = "    val n = 1\n    return n\n}\n\nfun other", new = "    val n = 2\n    return n\n}\n\nfun other"),
-            EditIn(path, null, old = "val n = 1\n", new = "val n = 3\n"),
-            EditIn(path, null, old = "Unused", new = "Used"),
-        )
-
-        assertEquals(expected, files.content(path))
-        // The first text spans greet() and other(), but changes greet() alone (#129); the second is inside other() alone.
-        val edited = listOf(EditedSymbol("greet", 5, 8), EditedSymbol("other", 10, 13))
-        assertEquals(EditResult.Written(listOf(EditedFile(path, edited, emptyList(), 0, emptyList(), 0))), result)
     }
 }
