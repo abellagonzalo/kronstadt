@@ -61,7 +61,7 @@ internal suspend fun removeImportsMadeUnused(
         val kept = suspects.intersect(before.undecided) + (undecided - before.unused)
         if (kept.isNotEmpty()) unchecked[texts.file] = texts.baseImports.filter { it in kept }.map { it.text }
         val removal = texts.current.removingImports(before.usedAmong(suspects)) ?: continue
-        replaceLines(texts.file, removal.splice.lines, removal.splice.newLines)
+        replaceLines(texts.file, removal.replacement.lines, removal.replacement.newLines)
         removed[texts.file] = removal.removed.map { it.text }
     }
     return ImportsMadeUnused(removed, unchecked)

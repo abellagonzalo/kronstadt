@@ -51,7 +51,7 @@ public class ImportDirective internal constructor(
 private const val BYTE_ORDER_MARK = "\uFEFF"
 
 /**
- * The splice that adds those of [imports] this file doesn't have yet, or null if it has them all. Nothing already in
+ * The lines to replace to add those of [imports] this file doesn't have yet, or null if it has them all. Nothing already in
  * the file moves or goes: each missing import, in sorted order, goes on its own line next to its closest neighbours,
  * and those added before it count as neighbours too. Its neighbours are the imports sharing the most leading
  * dot-separated segments of the name with it (`kotlin` and `kotlinx` share none), aliased only with aliased ones; it
@@ -136,12 +136,12 @@ private fun slotFor(directive: ImportDirective, anchors: List<Pair<Int, ImportDi
 private val ImportDirective.layoutGroup: Int
     get() = if (isAliased) 4 else listOf("java", "javax", "kotlin").indexOf(segments.first()) + 1
 
-/** The imports [removingImports] removes, and the [splice] that removes them. */
+/** The imports [removingImports] removes, and the [replacement] that removes them. */
 public class ImportRemoval internal constructor(
     /** The imports removed, in the order the file lists them. */
     public val removed: List<ImportDirective>,
     /** The lines to replace to remove them. */
-    public val splice: LineReplacement,
+    public val replacement: LineReplacement,
 )
 
 /** The import directives in this file's header, in the order it lists them. */

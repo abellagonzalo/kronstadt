@@ -268,7 +268,7 @@ class ImportsTest {
     private fun removing(text: String, vararg drop: String): Pair<String, List<String>> {
         val document = TextDocument(text)
         val removal = document.removingImports(imports(*drop).toSet()) ?: return text to emptyList()
-        return document.replaceLines(removal.splice.lines, removal.splice.newLines, "\n").text to removal.removed.map { it.text }
+        return document.replaceLines(removal.replacement.lines, removal.replacement.newLines, "\n").text to removal.removed.map { it.text }
     }
 
     @Test

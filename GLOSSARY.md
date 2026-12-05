@@ -40,6 +40,10 @@ _Avoid_: change, transaction, patch
 A single step inside an Edit (replace, insert before or after, delete, or a text replace inside a Symbol Span), aimed at one Symbol Path. A text replace may instead target a whole file, for text that belongs to no Symbol. A create makes a new file instead: its whole text, validated and written back with the rest of the Edit.
 _Avoid_: action, command, step
 
+**Splice**:
+What one Operation does to a file's lines: the whole lines it replaces and the lines it puts in their place, laid out around a Symbol Span. For a text replace on a whole file, those lines are narrowed to the Symbol it changes, if any. A text replace whose Snippet doesn't occur exactly once, or starts inside a line's indentation, has no Splice. A create has none either: it makes a whole file.
+_Avoid_: patch, diff, hunk
+
 **Shadow Workspace**:
 Kronstadt's in-memory copy of the files one edit touches, which the language server sees and validates before Write-back. It is how the edit sees the project so far: the files it touched as its earlier Operations left them, and every other file as it is on disk. Each Operation's Symbol Path is looked up in that view. It lasts only as long as that edit.
 _Avoid_: shadow file system, in-memory buffer, working memory copy

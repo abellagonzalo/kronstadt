@@ -162,8 +162,8 @@ public class Edit(
     /** Adds those of [imports] that [file] lacks to its current text (see [addingImports]); never removes or reorders any. */
     private suspend fun addImports(shadow: ShadowWorkspace, file: Path, imports: List<ImportDirective>) {
         val document = checkNotNull(shadow.current(file)) { "$file was applied to, so it is in the Shadow Workspace" }
-        val splice = document.addingImports(imports) ?: return
-        shadow.replaceLines(file, splice.lines, splice.newLines)
+        val replacement = document.addingImports(imports) ?: return
+        shadow.replaceLines(file, replacement.lines, replacement.newLines)
     }
 }
 

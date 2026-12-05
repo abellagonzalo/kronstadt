@@ -80,7 +80,7 @@ private suspend fun AnalysisSession.removableAmong(
             /** Whether removing [drop] adds no error; null if there is nothing to remove. */
             suspend fun removable(drop: Set<ImportDirective>): Boolean? {
                 val removal = document.removingImports(drop) ?: return null
-                val without = document.replaceLines(removal.splice.lines, removal.splice.newLines, FileLayout.of(document).lineSeparator)
+                val without = document.replaceLines(removal.replacement.lines, removal.replacement.newLines, FileLayout.of(document).lineSeparator)
                 return Validation.introduced(errors, diagnostics(file, without), Severity.ERROR, emptyList()).isEmpty()
             }
             if (suspects.size > 1 && removable(suspects) == true) {
