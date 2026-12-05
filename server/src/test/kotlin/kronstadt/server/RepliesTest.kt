@@ -511,7 +511,7 @@ class RepliesTest {
 
     @Test
     fun `a Symbol an earlier Operation renamed away in its one file fails, naming the file and its close names`() {
-        val failure = OperationFailure.RemovedEarlier("greet", listOf("B.kt"), listOf(SymbolCandidate("greets", "B.kt")))
+        val failure = OperationFailure.LookupFailed(LookupFailure.RemovedEarlier("greet", listOf("B.kt"), listOf(SymbolCandidate("greets", "B.kt"))))
 
         assertEquals(
             Reply.error(
@@ -524,10 +524,12 @@ class RepliesTest {
 
     @Test
     fun `a Symbol Path without a file that earlier Operations renamed away in each of its files fails, naming each with its close names`() {
-        val failure = OperationFailure.RemovedEarlier(
-            "greet",
-            listOf("B.kt", "C.kt"),
-            listOf(SymbolCandidate("greets", "B.kt"), SymbolCandidate("greets", "C.kt")),
+        val failure = OperationFailure.LookupFailed(
+            LookupFailure.RemovedEarlier(
+                "greet",
+                listOf("B.kt", "C.kt"),
+                listOf(SymbolCandidate("greets", "B.kt"), SymbolCandidate("greets", "C.kt")),
+            ),
         )
 
         assertEquals(
@@ -536,6 +538,19 @@ class RepliesTest {
                     "those Operations left. Close names:\n  greets — B.kt\n  greets — C.kt\nNothing written.",
             ),
             operationFailed(2, failure, "replace", "replace", "replace"),
+        )
+    }
+
+    @Test
+    fun `a Symbol Path without a file that only earlier Operations wrote fails, asking for its file and listing where it is`() {
+        val failure = OperationFailure.LookupFailed(LookupFailure.NeedsFile("greet", listOf(SymbolCandidate("greet", "B.kt"))))
+
+        assertEquals(
+            Reply.error(
+                "Operation 1: 'greet' exists only in what earlier Operations of this Edit wrote, and a Symbol Path without a " +
+                    "file is looked up on disk; pass its file:\n  greet — B.kt\nNothing written.",
+            ),
+            operationFailed(1, failure, "replace", "replace"),
         )
     }
 

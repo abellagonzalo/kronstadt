@@ -15,6 +15,22 @@ public sealed interface LookupFailure {
     /** [file] is null when the path was resolved project-wide; each suggestion names its own file. */
     public data class NotFound(val symbol: String, val file: String?, val suggestions: List<SymbolCandidate>) : LookupFailure
 
+    /**
+     * [symbol] is on disk in [files], one or more, but earlier Operations of this Edit removed or renamed it in each of them;
+     * [suggestions] are close names in what those Operations left. Several files only when [symbol] was passed without a file.
+     */
+    public data class RemovedEarlier(val symbol: String, val files: List<String>, val suggestions: List<SymbolCandidate>) : LookupFailure {
+        init {
+            require(files.isNotEmpty()) { "'$symbol' must have been removed earlier in at least one file" }
+        }
+    }
+
+    /**
+     * [symbol], passed without a file, isn't on disk but is in the text earlier Operations of this Edit left, at
+     * [candidates]. A Symbol Path without a file is looked up in the project index, which sees only the disk.
+     */
+    public data class NeedsFile(val symbol: String, val candidates: List<SymbolCandidate>) : LookupFailure
+
     /** [symbol], passed without a file: so many declarations are named [name] that the index may not have listed them all. */
     public data class TooManyDeclarations(val symbol: String, val name: String) : LookupFailure
 

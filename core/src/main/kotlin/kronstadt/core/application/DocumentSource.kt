@@ -15,15 +15,34 @@ internal suspend fun AnalysisSession.analyse(files: FileStore, file: Path): Anal
     files.read(file)?.let { analyse(files, file, it) }
 
 /**
- * Where in-file resolution reads a file's text and `documentSymbol` tree: the file on disk for read tools, the Shadow
- * Workspace's current text for an Edit.
+ * The view [SymbolResolver] looks Symbol Paths up in: the disk for read tools, the Shadow Workspace for an Edit or a
+ * rename, whose touched files are as earlier Operations left them and every other file as it is on disk.
  */
-internal fun interface DocumentSource {
-    /** [file] as this source has it, analysed; null if it doesn't exist. */
+internal interface DocumentSource {
+    /** The Kotlin file in the project that the agent's [path] names, if this view has it (see [FileStore.classify]). */
+    suspend fun kotlinFile(path: String): Outcome<Path>
+
+    /** [file] as this view has it, analysed; null if it doesn't exist. */
     suspend fun analysed(file: Path): AnalysedFile?
 
+    /** [file] as read from disk, analysed, if this view changed it; null if it didn't. */
+    suspend fun base(file: Path): AnalysedFile?
+
+    /** The files this view changed from the disk, in the order it first touched them. */
+    fun changed(): List<Path>
+
     companion object {
-        /** The file as read from [files], analysed in [session]. */
-        fun disk(files: FileStore, session: AnalysisSession) = DocumentSource { session.analyse(files, it) }
+        /** The files as read from [files], analysed in [session], each once. */
+        fun disk(files: FileStore, session: AnalysisSession): DocumentSource = object : DocumentSource {
+            private val analysed = mutableMapOf<Path, AnalysedFile?>()
+
+            override suspend fun kotlinFile(path: String) = files.classify(path)
+
+            override suspend fun analysed(file: Path) = analysed.getOrPut(file) { session.analyse(files, file) }
+
+            override suspend fun base(file: Path): AnalysedFile? = null
+
+            override fun changed(): List<Path> = emptyList()
+        }
     }
 }

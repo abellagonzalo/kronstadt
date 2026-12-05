@@ -9,7 +9,6 @@ import kronstadt.core.domain.PreferredOverFunctions
 import kronstadt.core.domain.Readiness
 import kronstadt.core.domain.Snippet
 import kronstadt.core.domain.Splice
-import kronstadt.core.domain.SymbolCandidate
 import kronstadt.core.domain.addingImports
 import kronstadt.core.domain.Validation
 import kronstadt.core.port.CodeIntelligence
@@ -77,7 +76,7 @@ public class Edit(
         if (readiness is Readiness.NotReady) return Settled(EditResult.NotReady(readiness), Settlement.Restore)
         return intelligence.session { session ->
             // Pinned at the Rejected Edit's bases: a file changed on disk since it read them fails the amend.
-            val shadow = ShadowWorkspace(files, session, resolver, validationTimeout, pinned = bases)
+            val shadow = ShadowWorkspace(files, session, validationTimeout, pinned = bases)
             val listed = mutableMapOf<Path, MutableSet<ImportDirective>>()
             combined.zip(paths).forEachIndexed { index, (operation, parsed) ->
                 when (val applied = apply(shadow, operation, parsed)) {
@@ -113,25 +112,23 @@ public class Edit(
     }
 
     /**
-     * Makes [operation]'s change (see [Splice.of]) around the span of its Symbol, as the Shadow Workspace locates it. An
-     * [EditIn] without a Symbol works on its whole file instead, and a [Create] makes one.
+     * Makes [operation]'s change (see [Splice.of]) around the span of its Symbol, as the resolver finds it in the Shadow
+     * Workspace. An [EditIn] without a Symbol works on its whole file instead, and a [Create] makes one.
      */
     private suspend fun apply(shadow: ShadowWorkspace, operation: Operation, parsed: ParsedLookup?): Applied {
         if (parsed == null) return if (operation is Create) create(shadow, operation) else applyToFile(shadow, operation as EditIn)
-        val found = when (val located = shadow.locate(parsed)) {
-            is ShadowWorkspace.Located.Found -> located
-            is ShadowWorkspace.Located.Failed -> return Applied.Failed(located.failure)
-        }
-        val scope = EditInScope(found.canonical, files.display(found.file), found.preferred)
-        return applySplice(shadow, found.file, Splice.of(found.document, found.span, operation), scope)
+        val found = resolver.resolve(shadow.session, parsed, shadow).getOrElse { return Applied.Failed(OperationFailure.LookupFailed(it)) }
+        val span = resolver.span(found).getOrElse { return Applied.Failed(OperationFailure.LookupFailed(it)) }
+        val file = found.analysed.file
+        val scope = EditInScope(found.canonical, found.analysed.shown, found.preferred)
+        return applySplice(shadow, file, Splice.of(found.analysed.document, span, operation), scope)
     }
 
     /** An [EditIn] on a whole file: the lines it replaces are narrowed to the Symbol it edits, if any (see [Splice.inFile]). */
     private suspend fun applyToFile(shadow: ShadowWorkspace, operation: EditIn): Applied {
         val path = checkNotNull(operation.file) { "an edit_in without a symbol has a file" }
-        val file = shadow.fileNamed(path).getOrElse { return Applied.Failed(OperationFailure.LookupFailed(it)) }
-        val analysed = shadow.analysed(file) ?: return Applied.Failed(OperationFailure.LookupFailed(LookupFailure.FileNotFound(path)))
-        return applySplice(shadow, file, Splice.inFile(analysed, operation), EditInScope(null, files.display(file)))
+        val analysed = resolver.file(shadow.session, path, shadow).getOrElse { return Applied.Failed(OperationFailure.LookupFailed(it)) }
+        return applySplice(shadow, analysed.file, Splice.inFile(analysed, operation), EditInScope(null, analysed.shown))
     }
 
     /**
@@ -288,22 +285,6 @@ public data class EditInScope(val symbol: String?, val file: String, val preferr
 public sealed interface OperationFailure {
     /** Its Symbol Path or file names no one Symbol, as for any tool. */
     public data class LookupFailed(val failure: LookupFailure) : OperationFailure
-
-    /**
-     * [symbol] is on disk in [files], one or more, but earlier Operations of this Edit removed or renamed it in each of them;
-     * [suggestions] are close names in what those Operations left. Several files only when [symbol] was passed without a file.
-     */
-    public data class RemovedEarlier(val symbol: String, val files: List<String>, val suggestions: List<SymbolCandidate>) : OperationFailure {
-        init {
-            require(files.isNotEmpty()) { "'$symbol' must have been removed earlier in at least one file" }
-        }
-    }
-
-    /**
-     * [symbol], passed without a file, isn't on disk but is in the text earlier Operations of this Edit left, at
-     * [candidates]. A Symbol Path without a file is looked up in the project index, which sees only the disk.
-     */
-    public data class NeedsFile(val symbol: String, val candidates: List<SymbolCandidate>) : OperationFailure
 
     /** An `edit_in`'s text doesn't occur exactly once in [scope]: [miss] says how often and where. */
     public data class NotExactlyOnce(val scope: EditInScope, val miss: Snippet.Miss) : OperationFailure

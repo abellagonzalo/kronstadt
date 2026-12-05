@@ -344,6 +344,21 @@ internal object Replies {
                             "use a whole-file edit_in instead: file '${failure.file}' with no symbol, and an 'old' of exact text from that file"
                         ToolAdvice.OnSharedLine.READ_ENCLOSING_SYMBOL -> "read the enclosing symbol instead"
                     }
+            is LookupFailure.RemovedEarlier -> {
+                val files = failure.files
+                val several = files.size > 1
+                (if (several) {
+                    "'${failure.symbol}' was removed or renamed by earlier Operations of this Edit in " +
+                        files.dropLast(1).joinToString(", ") + " and " + files.last() + "; target what those Operations left."
+                } else {
+                    "'${failure.symbol}' in ${files.single()} was removed or renamed by an earlier Operation of this Edit; target " +
+                        "what that Operation left."
+                }) +
+                    (if (failure.suggestions.isEmpty()) "" else " Close names:\n" + candidates(failure.suggestions, withFiles = several))
+            }
+            is LookupFailure.NeedsFile ->
+                "'${failure.symbol}' exists only in what earlier Operations of this Edit wrote, and a Symbol Path without a " +
+                    "file is looked up on disk; pass its file:\n" + candidates(failure.candidates, withFiles = true)
             is LookupFailure.FileNotFound -> "File not found: ${failure.path}"
             is LookupFailure.NotKotlin -> "Not a Kotlin file: ${failure.path}. ${advice.tool} only supports .kt and .kts files."
             is LookupFailure.OutsideProject -> "Path is outside the project root: ${failure.path}"
@@ -489,21 +504,6 @@ internal object Replies {
     /** Why an Operation of [type], as the agent named it, can't be applied. */
     private fun operationFailure(failure: OperationFailure, type: String): String = when (failure) {
         is OperationFailure.LookupFailed -> sentence(lookupFailure(failure.failure, ToolAdvice.EDIT))
-        is OperationFailure.RemovedEarlier -> {
-            val files = failure.files
-            val several = files.size > 1
-            (if (several) {
-                "'${failure.symbol}' was removed or renamed by earlier Operations of this Edit in " +
-                    files.dropLast(1).joinToString(", ") + " and " + files.last() + "; target what those Operations left."
-            } else {
-                "'${failure.symbol}' in ${files.single()} was removed or renamed by an earlier Operation of this Edit; target " +
-                    "what that Operation left."
-            }) +
-                (if (failure.suggestions.isEmpty()) "" else " Close names:\n" + candidates(failure.suggestions, withFiles = several) + "\n")
-        }
-        is OperationFailure.NeedsFile ->
-            "'${failure.symbol}' exists only in what earlier Operations of this Edit wrote, and a Symbol Path without a " +
-                "file is looked up on disk; pass its file:\n" + candidates(failure.candidates, withFiles = true) + "\n"
         is OperationFailure.NotExactlyOnce -> {
             val miss = failure.miss
             val hint = miss.indentation

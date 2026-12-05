@@ -1,15 +1,15 @@
 package kronstadt.core.application
 
 import kotlinx.coroutines.test.runTest
+import kronstadt.core.domain.AnalysedFile
 import kronstadt.core.domain.CodeSymbol
 import kronstadt.core.domain.Diagnostic
 import kronstadt.core.domain.Position
 import kronstadt.core.domain.Severity
 import kronstadt.core.domain.SourceLocation
-import kronstadt.core.domain.SymbolCandidate
 import kronstadt.core.domain.SymbolKind
-import kronstadt.core.domain.SymbolLocation
 import kronstadt.core.domain.SymbolPath
+import kronstadt.core.domain.SymbolSpan
 import kronstadt.core.domain.TextRange
 import kronstadt.core.domain.range
 import kronstadt.core.port.ContentHash
@@ -49,8 +49,6 @@ class ShadowWorkspaceTest {
         |""".trimMargin()
     private val sourceSymbols = listOf(function(source, "one", 2), function(source, "four", 4))
 
-    private fun path(text: String, file: String? = null) = ParsedLookup(text, SymbolPath.parse(text).getOrThrow(), file)
-
     /** Runs [block] on a Shadow Workspace over [files], pinned at [pinned], in one session that must close everything it opened. */
     private fun shadow(
         files: FakeFileStore,
@@ -58,9 +56,8 @@ class ShadowWorkspaceTest {
         pinned: Map<String, ContentHash?> = emptyMap(),
         block: suspend ShadowWorkspace.() -> Unit,
     ) = runTest {
-        val resolver = SymbolResolver(files, intelligence)
         val pins = pinned.mapKeys { root.resolve(it.key) }
-        intelligence.session { session -> ShadowWorkspace(files, session, resolver, 15.seconds, pins).block() }
+        intelligence.session { session -> ShadowWorkspace(files, session, 15.seconds, pins).block() }
         intelligence.assertOneSessionClosedEverything()
     }
 
@@ -69,158 +66,13 @@ class ShadowWorkspaceTest {
 
     private suspend fun ShadowWorkspace.finished() = finish(plain)
 
+    /** An Operation: replaces [symbol] in [file]'s current text with [code]. */
     private suspend fun ShadowWorkspace.replace(file: String, symbol: String, code: String) {
-        val found = assertIs<ShadowWorkspace.Located.Found>(locate(path(symbol, file)), symbol)
-        replaceLines(found.file, found.span.firstLine..found.span.lastLine, code.lines())
+        val analysed = checkNotNull(analysed(root.resolve(file))) { file }
+        val node = assertIs<AnalysedFile.Resolution.Found>(analysed.resolve(SymbolPath.parse(symbol).getOrThrow()), symbol).node
+        val span = assertIs<SymbolSpan.Computation.Computed>(analysed.span(node), symbol).span
+        replaceLines(analysed.file, span.firstLine..span.lastLine, code.lines())
     }
-
-    @Test
-    fun `a later Operation resolves against the text the earlier ones left`() {
-        val renamed = source.replace("fun one(): Int = 1", "fun two(): Int = 2")
-        val files = FakeFileStore(root, mapOf(a to source))
-        val intelligence = FakeCodeIntelligence(
-            symbolsByText = mapOf(source to sourceSymbols, renamed to listOf(function(renamed, "two", 2), function(renamed, "four", 4))),
-        )
-
-        shadow(files, intelligence) {
-            replace(a, "one", "fun two(): Int = 2")
-
-            val found = assertIs<ShadowWorkspace.Located.Found>(locate(path("two", a)))
-            assertEquals(root.resolve(a), found.file)
-            assertEquals("two", found.canonical)
-            assertEquals(2..2, found.span.firstLine..found.span.lastLine)
-            assertIs<OperationFailure.RemovedEarlier>(assertIs<ShadowWorkspace.Located.Failed>(locate(path("one", a))).failure)
-            val missing = assertIs<OperationFailure.LookupFailed>(assertIs<ShadowWorkspace.Located.Failed>(locate(path("three", a))).failure)
-            assertIs<LookupFailure.NotFound>(missing.failure)
-        }
-    }
-
-    private val declaration = Regex("""^fun (\w+)\(([^)]*)\): Int""")
-
-    /** The top-level functions `fun <name>(<parameters>): Int = …` in each of [texts], one per line. */
-    private fun symbolsOf(vararg texts: String) = texts.associateWith { text ->
-        text.lines().mapIndexedNotNull { line, code ->
-            val (name, parameters) = declaration.find(code)?.destructured ?: return@mapIndexedNotNull null
-            val types = parameters.split(", ").filter { it.isNotEmpty() }.joinToString(", ") { it.substringAfter(": ") }
-            function(text, name, line, parameterTypes = types)
-        }
-    }
-
-    /** The project index's entries for each function [name] declares in [file], whose text on disk is [text]. */
-    private fun indexed(file: String, text: String, name: String) = symbolsOf(text).getValue(text)
-        .filter { it.name == name }
-        .map { SymbolLocation(name, SymbolKind.FUNCTION, root.resolve(file), it.range) }
-
-    private val renamed = source.replace("fun one(): Int = 1", "fun two(): Int = 2")
-    private val ones = source.replace("fun one(", "fun ones(")
-
-    /** Runs [block] on a Shadow Workspace over [files], whose functions the index lists as [index], with every text in [texts] analysable. */
-    private fun locating(files: Map<String, String>, index: List<SymbolLocation>, vararg texts: String, block: suspend ShadowWorkspace.() -> Unit) =
-        shadow(FakeFileStore(root, files), FakeCodeIntelligence(symbolsByText = symbolsOf(*texts), index = index), block = block)
-
-    @Test
-    fun `a Symbol an earlier Operation removed or renamed is said to be, with close names, whether its path has a file or not`() =
-        locating(mapOf(a to source), indexed(a, source, "one"), source, ones) {
-            replace(a, "one", "fun ones(): Int = 1")
-
-            val removed = ShadowWorkspace.Located.Failed(OperationFailure.RemovedEarlier("one", listOf(a), listOf(SymbolCandidate("ones", a))))
-            assertEquals(removed, locate(path("one", a)))
-            assertEquals(removed, locate(path("one")))
-        }
-
-    @Test
-    fun `a Symbol without a file whose several disk matches earlier Operations all renamed away is said to be removed in each file`() =
-        locating(mapOf(a to source, b to source), indexed(a, source, "one") + indexed(b, source, "one"), source, ones) {
-            replace(a, "one", "fun ones(): Int = 1")
-            replace(b, "one", "fun ones(): Int = 1")
-
-            assertEquals(
-                ShadowWorkspace.Located.Failed(
-                    OperationFailure.RemovedEarlier("one", listOf(a, b), listOf(SymbolCandidate("ones", a), SymbolCandidate("ones", b))),
-                ),
-                locate(path("one")),
-            )
-        }
-
-    @Test
-    fun `a Symbol without a file whose overloads in one file earlier Operations all renamed away is said to be removed once, in that file`() {
-        val overloads = "package a\n\nfun one(): Int = 1\n\nfun one(n: Int): Int = n\n"
-        val oneRenamed = overloads.replace("fun one(): Int", "fun ones(): Int")
-        val bothRenamed = oneRenamed.replace("fun one(n: Int)", "fun ones(n: Int)")
-        locating(mapOf(a to overloads), indexed(a, overloads, "one"), overloads, oneRenamed, bothRenamed) {
-            replace(a, "one()", "fun ones(): Int = 1")
-            replace(a, "one(Int)", "fun ones(n: Int): Int = n")
-
-            assertEquals(
-                ShadowWorkspace.Located.Failed(
-                    OperationFailure.RemovedEarlier("one", listOf(a), listOf(SymbolCandidate("ones()", a), SymbolCandidate("ones(Int)", a))),
-                ),
-                locate(path("one")),
-            )
-        }
-    }
-
-    @Test
-    fun `a Symbol without a file that only an earlier Operation made needs its file, and is told where it is`() =
-        locating(mapOf(a to source), emptyList(), source, renamed) {
-            replace(a, "one", "fun two(): Int = 2")
-
-            assertEquals(ShadowWorkspace.Located.Failed(OperationFailure.NeedsFile("two", listOf(SymbolCandidate("two", a)))), locate(path("two")))
-        }
-
-    @Test
-    fun `a Symbol without a file that is on disk in an unedited file and was made earlier in another is ambiguous between both`() =
-        locating(mapOf(a to source, b to renamed), indexed(b, renamed, "two"), source, renamed) {
-            replace(a, "one", "fun two(): Int = 2")
-
-            assertEquals(
-                ShadowWorkspace.Located.Failed(
-                    OperationFailure.LookupFailed(LookupFailure.Ambiguous("two", null, listOf(SymbolCandidate("two", b), SymbolCandidate("two", a)))),
-                ),
-                locate(path("two")),
-            )
-        }
-
-    @Test
-    fun `a Symbol without a file in a file an earlier Operation edited is found in that file's current text`() {
-        val three = source.replace("fun one(): Int = 1", "fun one(): Int = 1\n\nfun three(): Int = 3")
-        locating(mapOf(a to source), indexed(a, source, "four"), source, three) {
-            replace(a, "one", "fun one(): Int = 1\n\nfun three(): Int = 3")
-
-            val found = assertIs<ShadowWorkspace.Located.Found>(locate(path("four")))
-            assertEquals(root.resolve(a), found.file)
-            assertEquals(three, found.document.text)
-            assertEquals("four", found.canonical)
-            assertEquals(6..6, found.span.firstLine..found.span.lastLine)
-        }
-    }
-
-    @Test
-    fun `a Symbol without a file that earlier Operations renamed away on disk and made in another file needs that file`() =
-        locating(mapOf(a to source, b to renamed), indexed(b, renamed, "two"), source, renamed) {
-            replace(b, "two", "fun one(): Int = 1")
-            replace(a, "one", "fun two(): Int = 2")
-
-            assertEquals(ShadowWorkspace.Located.Failed(OperationFailure.NeedsFile("two", listOf(SymbolCandidate("two", a)))), locate(path("two")))
-        }
-
-    @Test
-    fun `a Symbol without a file that is ambiguous on disk also lists the one an earlier Operation made`() {
-        val c = "src/C.kt"
-        locating(mapOf(a to source, b to renamed, c to renamed), indexed(b, renamed, "two") + indexed(c, renamed, "two"), source, renamed) {
-            replace(a, "one", "fun two(): Int = 2")
-
-            assertEquals(
-                ShadowWorkspace.Located.Failed(
-                    OperationFailure.LookupFailed(
-                        LookupFailure.Ambiguous("two", null, listOf(SymbolCandidate("two", b), SymbolCandidate("two", c), SymbolCandidate("two", a))),
-                    ),
-                ),
-                locate(path("two")),
-            )
-        }
-    }
-
     @Test
     fun `Validation looks at every edited range of a file, shifted by later splices above them`() {
         val bottomEdited = source.replace("fun four(): Int = 4", "fun four(): Int = 44")

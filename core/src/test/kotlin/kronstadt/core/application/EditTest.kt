@@ -480,14 +480,14 @@ class EditTest {
             listOf(Replace(path, "Greeter/greet", "fun greets(): Int = 1"), Replace(path, "Greeter/greet", "fun greet() = 1")),
         )
 
-        assertEquals(EditResult.OperationFailed(1, OperationFailure.RemovedEarlier("Greeter/greet", listOf(path), listOf(SymbolCandidate("Greeter/greets", path)))), result)
+        assertEquals(EditResult.OperationFailed(1, OperationFailure.LookupFailed(LookupFailure.RemovedEarlier("Greeter/greet", listOf(path), listOf(SymbolCandidate("Greeter/greets", path))))), result)
         assertEquals(emptyList(), files.written)
         intelligence.assertOneSessionClosedEverything()
     }
 
     @Test
     fun `a removed-earlier failure needs at least one file`() {
-        assertFailsWith<IllegalArgumentException> { OperationFailure.RemovedEarlier("Greeter/greet", emptyList(), emptyList()) }
+        assertFailsWith<IllegalArgumentException> { LookupFailure.RemovedEarlier("Greeter/greet", emptyList(), emptyList()) }
     }
 
     @Test

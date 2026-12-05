@@ -50,7 +50,7 @@ public class RenameSymbol(
     }
 
     private suspend fun rename(callSession: AnalysisSession, parsed: ParsedLookup, newName: String): RenameResult {
-        val shadow = ShadowWorkspace(files, callSession, resolver, validationTimeout)
+        val shadow = ShadowWorkspace(files, callSession, validationTimeout)
         // Through the Shadow Workspace, so that its Edit States know the text every call leaves each file at.
         val session = shadow.session
         val declaration = resolver.resolve(session, parsed, shadow).getOrElse { return RenameResult.LookupFailed(it) }

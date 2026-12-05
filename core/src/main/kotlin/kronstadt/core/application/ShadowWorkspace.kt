@@ -6,15 +6,11 @@ import kronstadt.core.domain.Diagnostic
 import kronstadt.core.domain.FileLayout
 import kronstadt.core.domain.ImportDirective
 import kronstadt.core.domain.Position
-import kronstadt.core.domain.PreferredOverFunctions
 import kronstadt.core.domain.Severity
 import kronstadt.core.domain.AnalysedFile
-import kronstadt.core.domain.SymbolCandidate
-import kronstadt.core.domain.SymbolSpan
 import kronstadt.core.domain.TextDocument
 import kronstadt.core.domain.TextEdit
 import kronstadt.core.domain.Validation
-import kronstadt.core.domain.packageName
 import kronstadt.core.port.AnalysisSession
 import kronstadt.core.port.ContentHash
 import kronstadt.core.port.FileStore
@@ -25,8 +21,9 @@ import kotlin.time.Duration
 
 /**
  * The files one Edit touches, as the code intelligence sees them (ADR 0003), and the engine that applies the Edit's
- * Operations to them: it resolves Symbol Paths against the text earlier Operations left, replaces spans, validates
- * every touched file at once and writes them back all-or-nothing.
+ * Operations to them: it replaces spans, validates every touched file at once and writes them back all-or-nothing. It is
+ * also the view [SymbolResolver] looks the Edit's Symbol Paths up in, with the text earlier Operations left (see
+ * [DocumentSource]).
  *
  * It lives in the tool call's [AnalysisSession], which closes every document it opened when the call ends. A file is
  * read from disk the first time it's touched; that read is its base, which Validation compares with and whose hash
@@ -37,7 +34,6 @@ import kotlin.time.Duration
 internal class ShadowWorkspace(
     private val files: FileStore,
     session: AnalysisSession,
-    private val resolver: SymbolResolver,
     /** One budget for all of Validation's diagnostics: base and current text, across every touched file. */
     private val validationTimeout: Duration,
     /**
@@ -139,37 +135,8 @@ internal class ShadowWorkspace(
         return CollateralCheck(files, states, ::analysedAs, timeout).run(changedFiles())
     }
 
-    /** Where an Operation's Symbol Path is in the Edit's current view of the project, or why it can't be targeted there. */
-    sealed interface Located {
-        /**
-         * The Symbol at [canonical] and its [span] in [document], [file]'s current text. [preferred] is set when a bare
-         * name chose it over same-named functions (ADR 0002).
-         */
-        data class Found(
-            val file: Path,
-            val document: TextDocument,
-            val canonical: String,
-            val span: SymbolSpan,
-            val preferred: PreferredOverFunctions? = null,
-        ) : Located
-
-        /** Only ever an [OperationFailure.LookupFailed], [OperationFailure.NeedsFile] or [OperationFailure.RemovedEarlier]. */
-        data class Failed(val failure: OperationFailure) : Located
-    }
-
-    /**
-     * The Symbol [parsed] names in the Edit's current view of the project: in the text earlier Operations left, and in
-     * files an earlier [create] made. A Symbol on disk that an earlier Operation removed or renamed fails as
-     * [OperationFailure.RemovedEarlier].
-     */
-    suspend fun locate(parsed: ParsedLookup): Located {
-        val path = parsed.file ?: return locateWithoutFile(parsed)
-        val file = fileNamed(path).getOrElse { return Located.Failed(OperationFailure.LookupFailed(it)) }
-        return resolve(file, parsed)
-    }
-
     /** The file [path] names, as [FileStore.classify] finds it on disk, or one an earlier [create] of this Edit made. */
-    suspend fun fileNamed(path: String): Outcome<Path> {
+    override suspend fun kotlinFile(path: String): Outcome<Path> {
         val onDisk = files.classify(path)
         if (onDisk is Outcome.Failed && onDisk.failure is LookupFailure.FileNotFound) {
             val created = files.resolve(path)?.takeIf { current(it) != null }
@@ -178,94 +145,15 @@ internal class ShadowWorkspace(
         return onDisk
     }
 
-    /**
-     * Where [parsed], which has no file, is. The project lookup sees only the disk, so its candidates in files this Edit has edited
-     * give way to those in their current text ([findInEdited]). One candidate left is the target if the disk has it too,
-     * else it needs its file; several are ambiguous. None leaves the disk lookup's answer: a Symbol it found in an edited
-     * file, or in several that all were, is then said to be removed earlier.
-     */
-    private suspend fun locateWithoutFile(parsed: ParsedLookup): Located {
-        val lookup = resolver.resolve(session, parsed)
-        val onDisk: List<Pair<SymbolCandidate, Path?>> = when (lookup) {
-            is Outcome.Ok -> listOf(lookup.value.let { it.analysed.candidate(it.node) to it.analysed.file })
-            is Outcome.Failed -> when (val failure = lookup.failure) {
-                is LookupFailure.Ambiguous -> failure.candidates.map { it to files.resolve(it.file) }
-                is LookupFailure.NotFound -> emptyList()
-                else -> return Located.Failed(OperationFailure.LookupFailed(failure))
-            }
-        }
-        val candidates = onDisk.filterNot { (_, file) -> file != null && isChanged(file) }.map { it.first } + findInEdited(parsed)
-        val candidate = candidates.singleOrNull()
-        val file = when {
-            candidates.size > 1 -> return Located.Failed(OperationFailure.LookupFailed(LookupFailure.Ambiguous(parsed.symbol, null, candidates)))
-            candidate != null -> onDisk.firstOrNull { (shown, _) -> shown.file == candidate.file }?.second
-                ?: return Located.Failed(OperationFailure.NeedsFile(parsed.symbol, candidates))
-            lookup is Outcome.Ok -> lookup.value.analysed.file
-            lookup is Outcome.Failed && lookup.failure is LookupFailure.NotFound -> return Located.Failed(OperationFailure.LookupFailed(lookup.failure))
-            else -> return Located.Failed(
-                removedEarlier(parsed, onDisk) ?: OperationFailure.LookupFailed(LookupFailure.NotFound(parsed.symbol, null, emptyList())),
-            )
-        }
-        return resolve(file, parsed)
+    override suspend fun base(file: Path): AnalysedFile? {
+        val target = touched[file]?.takeIf { it.isChanged } ?: return null
+        return analyse(file, target.base)
     }
 
-    /**
-     * The failure for [parsed] when earlier Operations removed or renamed it in every file of [onDisk], its matches on
-     * disk, with close names in each file's current text. Null if there are none, or any is still there or unreadable.
-     */
-    private suspend fun removedEarlier(parsed: ParsedLookup, onDisk: List<Pair<SymbolCandidate, Path?>>): OperationFailure.RemovedEarlier? {
-        val removals = onDisk.distinctBy { (shown, _) -> shown.file }.map { (_, file) ->
-            val failed = file?.let { resolve(it, parsed) } as? Located.Failed ?: return null
-            failed.failure as? OperationFailure.RemovedEarlier ?: return null
-        }
-        if (removals.isEmpty()) return null
-        return OperationFailure.RemovedEarlier(parsed.symbol, removals.flatMap { it.files }, removals.flatMap { it.suggestions })
-    }
+    override fun changed(): List<Path> = touched.filterValues { it.isChanged }.keys.toList()
 
     /** [file]'s current text, loading it from disk on first touch; null if there's no such file. */
     suspend fun current(file: Path): TextDocument? = touch(file)?.current
-
-    /** Resolves [parsed] against [file]'s current text, loading the file from disk on first touch. */
-    private suspend fun resolve(file: Path, parsed: ParsedLookup): Located {
-        fun failed(failure: LookupFailure) = Located.Failed(OperationFailure.LookupFailed(failure))
-        val resolution = resolver.resolveIn(this, file, parsed)
-            ?: return failed(LookupFailure.FileNotFound(parsed.file ?: files.display(file)))
-        val found = resolution.getOrElse { failure ->
-            if (failure is LookupFailure.NotFound && inBase(file, parsed)) {
-                return Located.Failed(OperationFailure.RemovedEarlier(parsed.symbol, listOf(files.display(file)), failure.suggestions))
-            }
-            return failed(failure)
-        }
-        val span = resolver.span(found).getOrElse { return failed(it) }
-        return Located.Found(file, found.analysed.document, found.canonical, span, found.preferred)
-    }
-
-    /** Whether [parsed] resolves in [file] as read from disk, which differs from its current text only once edited. */
-    private suspend fun inBase(file: Path, parsed: ParsedLookup): Boolean {
-        val target = touched[file]?.takeIf { it.isChanged } ?: return false
-        val base = DocumentSource { analyse(file, target.base) }
-        val resolution = resolver.resolveIn(base, file, parsed)
-        return !(resolution is Outcome.Failed && resolution.failure is LookupFailure.NotFound)
-    }
-
-    /** Whether an Operation of this Edit has changed [file], so that its current text, not the disk's, is what counts. */
-    private fun isChanged(file: Path): Boolean = touched[file]?.isChanged == true
-
-    /**
-     * Where [parsed] is in the current text of the files this Edit has edited, in its package if it names one: what
-     * a project-wide lookup, which sees only the disk, can't find.
-     */
-    private suspend fun findInEdited(parsed: ParsedLookup): List<SymbolCandidate> =
-        touched.filterValues { it.isChanged }.keys.flatMap { file ->
-            val current = touched.getValue(file).current
-            val packageName = parsed.path.packageName
-            if (packageName != null && current.packageName != packageName) return@flatMap emptyList()
-            when (val resolution = resolver.resolveIn(this, file, parsed)) {
-                is Outcome.Ok -> listOf(resolution.value.let { it.analysed.candidate(it.node) })
-                is Outcome.Failed -> (resolution.failure as? LookupFailure.Ambiguous)?.candidates.orEmpty()
-                null -> emptyList()
-            }
-        }
 
     /**
      * Replaces whole [lines] (0-based; empty to insert before `lines.first`) of [file]'s current text with [newLines],
