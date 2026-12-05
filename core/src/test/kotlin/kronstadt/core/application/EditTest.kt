@@ -4,8 +4,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import kronstadt.core.domain.CodeSymbol
+import kronstadt.core.domain.Create
+import kronstadt.core.domain.Delete
 import kronstadt.core.domain.Diagnostic
+import kronstadt.core.domain.EditIn
+import kronstadt.core.domain.Operation
 import kronstadt.core.domain.Readiness
+import kronstadt.core.domain.Replace
 import kronstadt.core.domain.Severity
 import kronstadt.core.domain.SymbolCandidate
 import kronstadt.core.domain.SymbolKind

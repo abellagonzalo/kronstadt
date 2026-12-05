@@ -1,7 +1,4 @@
-package kronstadt.core.application
-
-import kronstadt.core.domain.FileLayout
-import kronstadt.core.domain.TextDocument
+package kronstadt.core.domain
 
 /**
  * A Snippet (GLOSSARY.md): text an agent copies from a file to point at a place in it, `edit_in`'s `old` or

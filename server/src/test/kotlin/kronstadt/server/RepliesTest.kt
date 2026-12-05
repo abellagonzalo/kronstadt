@@ -9,7 +9,6 @@ import kronstadt.core.application.FileRenamed
 import kronstadt.core.application.FindUsagesResult
 import kronstadt.core.application.FoundDefinition
 import kronstadt.core.application.GetDefinitionResult
-import kronstadt.core.application.IndentationHint
 import kronstadt.core.application.KeptImport
 import kronstadt.core.application.LookupFailure
 import kronstadt.core.application.OperationFailure
@@ -19,14 +18,15 @@ import kronstadt.core.application.ReadSymbolResult
 import kronstadt.core.application.RemovedImport
 import kronstadt.core.application.RenameResult
 import kronstadt.core.application.RenamedFile
-import kronstadt.core.application.Snippet
-import kronstadt.core.application.SourceLine
 import kronstadt.core.application.UsageLine
 import kronstadt.core.application.UsagesInFile
 import kronstadt.core.application.UsagesInSymbol
 import kronstadt.core.application.ValidationFailure
 import kronstadt.core.application.WriteBackFailure
+import kronstadt.core.domain.IndentationHint
 import kronstadt.core.domain.PreferredOverFunctions
+import kronstadt.core.domain.Snippet
+import kronstadt.core.domain.SourceLine
 import kronstadt.core.domain.SymbolCandidate
 import kronstadt.core.domain.SymbolKind
 import kronstadt.core.domain.SymbolListing

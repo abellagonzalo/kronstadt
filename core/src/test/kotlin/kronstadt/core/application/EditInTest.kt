@@ -2,7 +2,11 @@ package kronstadt.core.application
 
 import kotlinx.coroutines.test.runTest
 import kronstadt.core.domain.CodeSymbol
+import kronstadt.core.domain.EditIn
+import kronstadt.core.domain.IndentationHint
+import kronstadt.core.domain.Operation
 import kronstadt.core.domain.PreferredOverFunctions
+import kronstadt.core.domain.Snippet
 import kronstadt.core.domain.SymbolKind
 import kronstadt.core.domain.range
 import java.nio.file.Path

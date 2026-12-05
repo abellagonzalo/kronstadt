@@ -1,12 +1,12 @@
 package kronstadt.lsp
 
 import kotlinx.coroutines.runBlocking
-import kronstadt.core.application.Delete
 import kronstadt.core.application.Edit
 import kronstadt.core.application.EditResult
-import kronstadt.core.application.Replace
 import kronstadt.core.application.WriteCalls
+import kronstadt.core.domain.Delete
 import kronstadt.core.domain.Readiness
+import kronstadt.core.domain.Replace
 import kronstadt.core.domain.TextDocument
 import kronstadt.core.domain.imports
 import kronstadt.workspace.LocalFileStore

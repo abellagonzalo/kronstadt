@@ -4,6 +4,12 @@ import kronstadt.core.domain.SymbolSpan
 
 import kotlinx.coroutines.test.runTest
 import kronstadt.core.domain.CodeSymbol
+import kronstadt.core.domain.Delete
+import kronstadt.core.domain.EditIn
+import kronstadt.core.domain.InsertAfter
+import kronstadt.core.domain.InsertBefore
+import kronstadt.core.domain.Operation
+import kronstadt.core.domain.Replace
 import kronstadt.core.domain.SymbolKind
 import kronstadt.core.domain.range
 import java.nio.file.Path

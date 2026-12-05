@@ -1,6 +1,5 @@
-package kronstadt.core.application
+package kronstadt.core.domain
 
-import kronstadt.core.domain.TextDocument
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs

@@ -8,18 +8,18 @@ import kronstadt.core.application.FindSymbolResult
 import kronstadt.core.application.FindUsagesResult
 import kronstadt.core.application.FoundDefinition
 import kronstadt.core.application.GetDefinitionResult
-import kronstadt.core.application.IndentationHint
 import kronstadt.core.application.LookupFailure
 import kronstadt.core.application.OperationFailure
 import kronstadt.core.application.Problem
 import kronstadt.core.application.ReadStructureResult
 import kronstadt.core.application.ReadSymbolResult
 import kronstadt.core.application.RenameResult
-import kronstadt.core.application.SourceLine
 import kronstadt.core.application.ValidationFailure
 import kronstadt.core.application.WriteBackFailure
+import kronstadt.core.domain.IndentationHint
 import kronstadt.core.domain.PreferredOverFunctions
 import kronstadt.core.domain.Readiness
+import kronstadt.core.domain.SourceLine
 import kronstadt.core.domain.SymbolCandidate
 import kronstadt.core.domain.SymbolKind
 

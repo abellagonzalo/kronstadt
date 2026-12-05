@@ -97,9 +97,3 @@ public data class SymbolSpan(val firstLine: Int, val lastLine: Int, val text: St
             (text.startsWith("/*") && text.indexOf("*/", startIndex = 2) == text.length - 2)
     }
 }
-
-/**
- * Whole [lines] of a [TextDocument] (zero-based, inclusive; empty to insert before `lines.first`) and the [newLines] that
- * take their place, as [TextDocument.replaceLines] takes them: how an Operation lays out its change around a Symbol Span.
- */
-public data class LineReplacement(val lines: IntRange, val newLines: List<String>)

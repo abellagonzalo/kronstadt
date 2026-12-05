@@ -3,8 +3,10 @@ package kronstadt.core.application
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kronstadt.core.domain.CodeSymbol
+import kronstadt.core.domain.Delete
 import kronstadt.core.domain.Diagnostic
 import kronstadt.core.domain.Position
+import kronstadt.core.domain.Replace
 import kronstadt.core.domain.Severity
 import kronstadt.core.domain.SourceLocation
 import kronstadt.core.domain.SymbolKind

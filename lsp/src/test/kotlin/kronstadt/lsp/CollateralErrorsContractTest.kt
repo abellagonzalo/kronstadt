@@ -4,9 +4,9 @@ import kotlinx.coroutines.runBlocking
 import kronstadt.core.application.CollateralErrors
 import kronstadt.core.application.Edit
 import kronstadt.core.application.EditResult
-import kronstadt.core.application.InsertAfter
-import kronstadt.core.application.Replace
 import kronstadt.core.application.WriteCalls
+import kronstadt.core.domain.InsertAfter
+import kronstadt.core.domain.Replace
 import kronstadt.workspace.LocalFileStore
 import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order

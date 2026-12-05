@@ -1,11 +1,11 @@
 package kronstadt.lsp
 
 import kotlinx.coroutines.runBlocking
-import kronstadt.core.application.Create
 import kronstadt.core.application.Edit
 import kronstadt.core.application.EditResult
 import kronstadt.core.application.ValidationFailure
 import kronstadt.core.application.WriteCalls
+import kronstadt.core.domain.Create
 import kronstadt.core.domain.Severity
 import kronstadt.core.domain.TextDocument
 import kronstadt.workspace.LocalFileStore

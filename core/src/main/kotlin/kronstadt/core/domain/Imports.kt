@@ -48,14 +48,6 @@ public class ImportDirective internal constructor(
     }
 }
 
-/** Whole [lines] (0-based; empty to insert before `lines.first`) to replace with [newLines]. */
-public data class LineSplice(
-    /** The 0-based lines replaced. */
-    val lines: IntRange,
-    /** The lines put in their place, without line breaks. */
-    val newLines: List<String>,
-)
-
 private const val BYTE_ORDER_MARK = "\uFEFF"
 
 /**
@@ -73,7 +65,7 @@ private const val BYTE_ORDER_MARK = "\uFEFF"
  * after the shebang line, else at the top, right after a byte order mark), one blank line from what comes before and
  * after it. A leading byte order mark never moves.
  */
-internal fun TextDocument.addingImports(imports: List<ImportDirective>): LineSplice? {
+internal fun TextDocument.addingImports(imports: List<ImportDirective>): LineReplacement? {
     val header = FileHeader.of(text)
     val existing = header.imports.map { it.directive }.toSet()
     val missing = imports.distinct().filterNot { it in existing }.sorted()
@@ -86,11 +78,11 @@ internal fun TextDocument.addingImports(imports: List<ImportDirective>): LineSpl
         val rest = line(0).drop(1)
         val blankAfter = if (lineCount > 1 && rest.isNotBlank()) listOf("") else emptyList()
         val block = listOf(BYTE_ORDER_MARK + directives.first()) + directives.drop(1)
-        return LineSplice(0..0, block + blankAfter + rest)
+        return LineReplacement(0..0, block + blankAfter + rest)
     }
     val blankBefore = if (at > 0) listOf("") else emptyList()
     val blankAfter = if (at < lineCount - 1 && line(at).isNotBlank()) listOf("") else emptyList()
-    return LineSplice(at until at, blankBefore + directives + blankAfter)
+    return LineReplacement(at until at, blankBefore + directives + blankAfter)
 }
 
 /** One line of an import list, and the directive it anchors new ones by, if any. */
@@ -102,7 +94,7 @@ private class ListLine(val text: String, val anchor: ImportDirective?)
  * shares with the package line or another import; with no such line, new ones go after the list. A byte order mark
  * in front of the first line doesn't count, and stays the first line's first character.
  */
-private fun TextDocument.insertedInto(scanned: List<FileHeader.ScannedImport>, missing: List<ImportDirective>): LineSplice {
+private fun TextDocument.insertedInto(scanned: List<FileHeader.ScannedImport>, missing: List<ImportDirective>): LineReplacement {
     val first = positionOf(scanned.first().start).line
     val last = positionOf(scanned.last().end).line
     val mark = if (first == 0 && text.startsWith(BYTE_ORDER_MARK)) BYTE_ORDER_MARK else ""
@@ -118,7 +110,7 @@ private fun TextDocument.insertedInto(scanned: List<FileHeader.ScannedImport>, m
         val at = slotFor(directive, anchors) ?: lines.size
         lines.add(at, ListLine(directive.line, directive))
     }
-    return LineSplice(first..last, lines.mapIndexed { index, line -> if (index == 0) mark + line.text else line.text })
+    return LineReplacement(first..last, lines.mapIndexed { index, line -> if (index == 0) mark + line.text else line.text })
 }
 
 /**
@@ -149,7 +141,7 @@ public class ImportRemoval internal constructor(
     /** The imports removed, in the order the file lists them. */
     public val removed: List<ImportDirective>,
     /** The lines to replace to remove them. */
-    public val splice: LineSplice,
+    public val splice: LineReplacement,
 )
 
 /** The import directives in this file's header, in the order it lists them. */
@@ -239,7 +231,7 @@ public fun TextDocument.removingImports(drop: Set<ImportDirective>): ImportRemov
     // The list ends with an import, so a blank line left at its end bordered a removed one.
     val lines = kept.dropLastWhile { it.isBlank() }
     val directives = removed.map { it.directive }
-    if (lines.isNotEmpty()) return ImportRemoval(directives, LineSplice(first..last, lines))
+    if (lines.isNotEmpty()) return ImportRemoval(directives, LineReplacement(first..last, lines))
     val apart = first == 0 || line(first - 1).isBlank()
     val emptied = when {
         // The last line of a file ending in a line break is the empty one after it, not a blank line of its own.
@@ -247,7 +239,7 @@ public fun TextDocument.removingImports(drop: Set<ImportDirective>): ImportRemov
         first > 0 && line(first - 1).isBlank() -> (first - 1)..last
         else -> first..last
     }
-    return ImportRemoval(directives, LineSplice(emptied, emptyList()))
+    return ImportRemoval(directives, LineReplacement(emptied, emptyList()))
 }
 
 /** Whether [scanned] starts its line and nothing but whitespace or a `;` follows it there. */

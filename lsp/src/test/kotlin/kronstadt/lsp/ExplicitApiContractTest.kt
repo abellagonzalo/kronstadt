@@ -4,9 +4,9 @@ import kotlinx.coroutines.runBlocking
 import kronstadt.core.application.Edit
 import kronstadt.core.application.EditResult
 import kronstadt.core.application.EditedSymbol
-import kronstadt.core.application.InsertAfter
 import kronstadt.core.application.ValidationFailure
 import kronstadt.core.application.WriteCalls
+import kronstadt.core.domain.InsertAfter
 import kronstadt.core.domain.Severity
 import kronstadt.core.domain.TextDocument
 import kronstadt.workspace.LocalFileStore

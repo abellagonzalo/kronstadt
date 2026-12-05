@@ -5,13 +5,13 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kronstadt.core.application.Create
-import kronstadt.core.application.Delete
-import kronstadt.core.application.EditIn
-import kronstadt.core.application.InsertAfter
-import kronstadt.core.application.InsertBefore
-import kronstadt.core.application.Operation
-import kronstadt.core.application.Replace
+import kronstadt.core.domain.Create
+import kronstadt.core.domain.Delete
+import kronstadt.core.domain.EditIn
+import kronstadt.core.domain.InsertAfter
+import kronstadt.core.domain.InsertBefore
+import kronstadt.core.domain.Operation
+import kronstadt.core.domain.Replace
 
 /**
  * The Operation types `kt_edit` takes, by wire name, in the order its schema and messages list them. The parser and the

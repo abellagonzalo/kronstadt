@@ -1,6 +1,8 @@
 package kronstadt.core.application
 
 import kotlinx.coroutines.test.runTest
+import kronstadt.core.domain.EditIn
+import kronstadt.core.domain.Operation
 import kronstadt.core.domain.Readiness
 import kotlin.test.Test
 import kotlin.test.assertEquals

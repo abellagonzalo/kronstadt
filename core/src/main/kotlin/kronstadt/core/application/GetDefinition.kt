@@ -5,6 +5,8 @@ import kronstadt.core.domain.Definition
 import kronstadt.core.domain.DeclarationHead
 import kronstadt.core.domain.Position
 import kronstadt.core.domain.Readiness
+import kronstadt.core.domain.Snippet
+import kronstadt.core.domain.SourceLine
 import kronstadt.core.domain.SymbolListing
 import kronstadt.core.domain.SymbolSpan
 import kronstadt.core.domain.SymbolTree

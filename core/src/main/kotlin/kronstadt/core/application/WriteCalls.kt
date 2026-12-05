@@ -2,6 +2,7 @@ package kronstadt.core.application
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kronstadt.core.domain.Operation
 import kronstadt.core.port.ContentHash
 import java.nio.file.Path
 
