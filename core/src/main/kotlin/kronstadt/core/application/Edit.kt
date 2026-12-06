@@ -74,9 +74,8 @@ public class Edit(
         combined.forEachIndexed { index, operation -> if (Splice.blankCode(operation)) return failed(index, OperationFailure.BlankCode) }
         val readiness = intelligence.awaitReady(readinessTimeout)
         if (readiness is Readiness.NotReady) return Settled(EditResult.NotReady(readiness), Settlement.Restore)
-        return intelligence.session { session ->
-            // Pinned at the Rejected Edit's bases: a file changed on disk since it read them fails the amend.
-            val shadow = ShadowWorkspace(files, session, validationTimeout, pinned = bases)
+        // Pinned at the Rejected Edit's bases: a file changed on disk since it read them fails the amend.
+        return ShadowWorkspace.open(intelligence, files, validationTimeout, pinned = bases) { shadow ->
             val listed = mutableMapOf<Path, MutableSet<ImportDirective>>()
             combined.zip(paths).forEachIndexed { index, (operation, parsed) ->
                 when (val applied = apply(shadow, operation, parsed)) {
@@ -84,7 +83,7 @@ public class Edit(
                         addImports(shadow, applied.file, imports[index])
                         listed.getOrPut(applied.file) { mutableSetOf() } += imports[index]
                     }
-                    is Applied.Failed -> return@session shadow.changedOnDisk?.let(::changedOnDisk) ?: failed(index, applied.failure)
+                    is Applied.Failed -> return@open shadow.changedOnDisk?.let(::changedOnDisk) ?: failed(index, applied.failure)
                 }
             }
             // An import an Operation lists stays, even if the Edit made it unused.

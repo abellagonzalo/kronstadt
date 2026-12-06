@@ -12,6 +12,7 @@ import kronstadt.core.domain.TextDocument
 import kronstadt.core.domain.TextEdit
 import kronstadt.core.domain.Validation
 import kronstadt.core.port.AnalysisSession
+import kronstadt.core.port.CodeIntelligence
 import kronstadt.core.port.ContentHash
 import kronstadt.core.port.FileStore
 import kronstadt.core.port.HashedDocument
@@ -383,10 +384,23 @@ internal class ShadowWorkspace(
         }
     }
 
-    private companion object {
-        const val MAX_WARNINGS = 5
-        const val CHANGED_ON_DISK = "changed on disk since read"
-        const val TARGET_EXISTS = "its new path already exists"
+    companion object {
+        private const val MAX_WARNINGS = 5
+        private const val CHANGED_ON_DISK = "changed on disk since read"
+        private const val TARGET_EXISTS = "its new path already exists"
+
+        /**
+         * Opens the tool call's session (see [CodeIntelligence.session]) and runs [block] on a Shadow Workspace over it, so
+         * a use case never binds the untracked session: it can only call [session], which keeps the Edit States right
+         * about each file's text. Tests build a Shadow Workspace over a session they hold themselves.
+         */
+        suspend fun <T> open(
+            intelligence: CodeIntelligence,
+            files: FileStore,
+            validationTimeout: Duration,
+            pinned: Map<Path, ContentHash?> = emptyMap(),
+            block: suspend (ShadowWorkspace) -> T,
+        ): T = intelligence.session { session -> block(ShadowWorkspace(files, session, validationTimeout, pinned)) }
     }
 }
 

@@ -15,7 +15,6 @@ import kronstadt.core.domain.TextRange
 import kronstadt.core.domain.Validation
 import kronstadt.core.domain.addingImports
 import kronstadt.core.domain.namePosition
-import kronstadt.core.port.AnalysisSession
 import kronstadt.core.port.CodeIntelligence
 import kronstadt.core.port.FileStore
 import java.nio.file.Path
@@ -45,12 +44,11 @@ public class RenameSymbol(
             if (!IDENTIFIER.matches(newName)) return@rename RenameResult.InvalidName(newName)
             val readiness = intelligence.awaitReady(readinessTimeout)
             if (readiness is Readiness.NotReady) return@rename RenameResult.NotReady(readiness)
-            intelligence.session { session -> rename(session, parsed, newName) }
+            ShadowWorkspace.open(intelligence, files, validationTimeout) { shadow -> rename(shadow, parsed, newName) }
         }
     }
 
-    private suspend fun rename(callSession: AnalysisSession, parsed: ParsedLookup, newName: String): RenameResult {
-        val shadow = ShadowWorkspace(files, callSession, validationTimeout)
+    private suspend fun rename(shadow: ShadowWorkspace, parsed: ParsedLookup, newName: String): RenameResult {
         // Through the Shadow Workspace, so that its Edit States know the text every call leaves each file at.
         val session = shadow.session
         val declaration = resolver.resolve(session, parsed, shadow).getOrElse { return RenameResult.LookupFailed(it) }
