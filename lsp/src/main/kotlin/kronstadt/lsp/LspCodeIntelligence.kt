@@ -204,8 +204,8 @@ public class LspCodeIntelligence private constructor(
          * Runs kotlin-lsp's organize-imports command on [document] and applies the edit it sends back, which [refusedEdits]
          * refused, to a copy: kotlin-lsp 271.3588.0 reports no unused import as a diagnostic, and its "Organize imports" code
          * action carries no edit, only this command, which sends the edit before it answers. Since the edit was refused, it
-         * may answer with error [EDIT_NOT_APPLIED], which is its answer here. Any other error answer is no answer, e.g.
-         * -32801 (`ContentModified`) for an edit made for another version of the document.
+         * may answer with error [EDIT_NOT_APPLIED], which is its answer here. It answers [CONTENT_MODIFIED] for an edit made for
+         * another version of the document, so [answerFor] asks again. Any other error answer is no answer.
          */
         suspend fun organizeImports(file: Path, document: TextDocument): TextDocument? {
             val uri = LspMapping.uri(file)
@@ -236,6 +236,7 @@ public class LspCodeIntelligence private constructor(
         /**
          * [ask]'s answer about [document] as [file]'s content. Other sessions may sync the same file meanwhile (read tools
          * don't take the write lock), so if its text changed while [ask] ran, the answer may describe other text: ask again.
+         * An error answer [CONTENT_MODIFIED] is the server saying so, so it asks again too; after [MAX_ASKS] asks it fails.
          * [what] ends the failure message, e.g. "diagnostics were pulled".
          */
         private suspend fun <T> answerFor(file: Path, document: TextDocument, what: String, ask: suspend () -> T): T {
@@ -243,7 +244,13 @@ public class LspCodeIntelligence private constructor(
             sync(uri, document)
             repeat(MAX_ASKS) {
                 val version = syncLock.withLock { openDocuments[uri]?.version }
-                val answer = ask()
+                val answer = try {
+                    ask()
+                } catch (e: ResponseErrorException) {
+                    if (e.responseError.code != CONTENT_MODIFIED) throw e
+                    syncAgain(uri, document)
+                    return@repeat
+                }
                 val unchanged = syncLock.withLock {
                     val open = openDocuments[uri]
                     open != null && open.version == version && open.text == document.text
@@ -519,6 +526,12 @@ public class LspCodeIntelligence private constructor(
          * the client didn't apply.
          */
         private const val EDIT_NOT_APPLIED = -32803
+
+        /**
+         * LSP's `ContentModified` error code: the document changed while the server answered, so the answer may be for other
+         * text. kotlin-lsp 271.3588.0 answers organize-imports with it when its edit is for another version of the document.
+         */
+        private const val CONTENT_MODIFIED = -32801
 
         /** How often [Session.answerFor] asks before giving up on a file other sessions keep changing. */
         private const val MAX_ASKS = 3
