@@ -529,11 +529,12 @@ public class LspCodeIntelligence private constructor(
 
         /**
          * LSP's `ContentModified` error code: the document changed while the server answered, so the answer may be for other
-         * text. kotlin-lsp 271.3588.0 answers organize-imports with it when its edit is for another version of the document.
+         * text, so [Session.answerFor] asks again, whatever it asked. kotlin-lsp 271.3588.0 answers organize-imports with it
+         * when its edit is for another version of the document.
          */
         private const val CONTENT_MODIFIED = -32801
 
-        /** How often [Session.answerFor] asks before giving up on a file other sessions keep changing. */
+        /** How often [Session.answerFor] asks before giving up on a file other sessions keep changing, or the server says changed. */
         private const val MAX_ASKS = 3
 
         /** How long [shutdown] waits for kotlin-lsp to answer `shutdown`. */

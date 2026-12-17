@@ -75,14 +75,14 @@ class OrganizeImportsAnswerTest {
     fun `a command answered 'document changed' is asked again, and the next answer is the organized text`() = runTest {
         assertEquals(
             TextDocument("package a\n\nimport b.Used\n\nval x = Used\n"),
-            organizedWhenServer(sendsEdit = true) { ask -> error(if (ask == 1) DOCUMENT_CHANGED else EDIT_NOT_APPLIED) },
+            organizedWhenServer(sendsEdit = true) { ask -> error(if (ask == 1) CONTENT_MODIFIED else EDIT_NOT_APPLIED) },
         )
         assertEquals(2, asks)
     }
 
     @Test
     fun `a command answered 'document changed' on every ask is no answer, after the last of 3 asks`() = runTest {
-        assertNull(organizedWhenServer(sendsEdit = true) { error(DOCUMENT_CHANGED) })
+        assertNull(organizedWhenServer(sendsEdit = true) { error(CONTENT_MODIFIED) })
         assertEquals(3, asks)
     }
 
@@ -95,8 +95,8 @@ class OrganizeImportsAnswerTest {
         /** kotlin-lsp 271.3588.0's error code when the client didn't apply an edit made for the text it has. */
         const val EDIT_NOT_APPLIED = -32803
 
-        /** kotlin-lsp 271.3588.0's error code when the edit was made for another version of the document. */
-        const val DOCUMENT_CHANGED = -32801
+        /** LSP's `ContentModified`: kotlin-lsp 271.3588.0's error code when the edit was made for another version of the document. */
+        const val CONTENT_MODIFIED = -32801
     }
 }
 
