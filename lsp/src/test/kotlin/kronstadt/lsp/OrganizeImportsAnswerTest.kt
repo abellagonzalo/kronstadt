@@ -50,8 +50,12 @@ class OrganizeImportsAnswerTest {
         )
     }
 
-    private suspend fun organizedWhenServer(sendsEdit: Boolean, answer: () -> CompletableFuture<Any>): TextDocument? {
-        val server = OrganizingServer { if (sendsEdit) refusedEdits.refuse(ApplyWorkspaceEditParams(edit)); answer() }
+    /** How many organize-imports commands the server got. */
+    private var asks = 0
+
+    /** Organizes [document]'s imports against a server whose answer to its [ask]th organize-imports command, from 1, is [answer]. */
+    private suspend fun organizedWhenServer(sendsEdit: Boolean, answer: (ask: Int) -> CompletableFuture<Any>): TextDocument? {
+        val server = OrganizingServer { if (sendsEdit) refusedEdits.refuse(ApplyWorkspaceEditParams(edit)); answer(++asks) }
         val lsp = LspCodeIntelligence.connected(LiveProcess(), server, requestTimeout = 5.seconds, refusedEdits = refusedEdits)
         return lsp.session { lsp.organizedImports(it, file, document) }
     }
@@ -68,8 +72,18 @@ class OrganizeImportsAnswerTest {
     }
 
     @Test
-    fun `a command answered 'document changed' is no answer, though it sent an edit`() = runTest {
-        assertNull(organizedWhenServer(sendsEdit = true) { error(DOCUMENT_CHANGED) })
+    fun `a command answered 'document changed' is asked again, and the next answer is the organized text`() = runTest {
+        assertEquals(
+            TextDocument("package a\n\nimport b.Used\n\nval x = Used\n"),
+            organizedWhenServer(sendsEdit = true) { ask -> error(if (ask == 1) CONTENT_MODIFIED else EDIT_NOT_APPLIED) },
+        )
+        assertEquals(2, asks)
+    }
+
+    @Test
+    fun `a command answered 'document changed' on every ask is no answer, after the last of 3 asks`() = runTest {
+        assertNull(organizedWhenServer(sendsEdit = true) { error(CONTENT_MODIFIED) })
+        assertEquals(3, asks)
     }
 
     @Test
@@ -81,8 +95,8 @@ class OrganizeImportsAnswerTest {
         /** kotlin-lsp 271.3588.0's error code when the client didn't apply an edit made for the text it has. */
         const val EDIT_NOT_APPLIED = -32803
 
-        /** kotlin-lsp 271.3588.0's error code when the edit was made for another version of the document. */
-        const val DOCUMENT_CHANGED = -32801
+        /** LSP's `ContentModified`: kotlin-lsp 271.3588.0's error code when the edit was made for another version of the document. */
+        const val CONTENT_MODIFIED = -32801
     }
 }
 
