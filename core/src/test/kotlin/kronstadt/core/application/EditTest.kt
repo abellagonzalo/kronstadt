@@ -244,7 +244,8 @@ class EditTest {
 
         edit(intelligence)(Replace(path, "Greeter/greet", "fun greet(): String =\n    \"hello\""))
 
-        assertEquals(listOf("open A.kt v1", "change A.kt v2", "close A.kt"), intelligence.events)
+        // v2 is the edited text, pulled first; v3 the base, pulled for the error it has now.
+        assertEquals(listOf("open A.kt v1", "change A.kt v2", "change A.kt v3", "close A.kt"), intelligence.events)
         intelligence.assertOneSessionClosedEverything()
     }
 
@@ -257,7 +258,7 @@ class EditTest {
 
         assertFailsWith<IllegalStateException> { edit(intelligence)(Replace(path, "Greeter/greet", "fun greet() = 1")) }
 
-        assertEquals(listOf("open A.kt v1", "close A.kt"), intelligence.events)
+        assertEquals(listOf("open A.kt v1", "change A.kt v2", "close A.kt"), intelligence.events)
         intelligence.assertOneSessionClosedEverything()
     }
 
@@ -282,7 +283,7 @@ class EditTest {
         val files = FakeFileStore(root, mapOf(path to source))
         val intelligence = FakeCodeIntelligence(
             symbolsByText = mapOf(source to listOf(greeter(greet, other))),
-            diagnosticsDelay = 10.seconds,
+            diagnosticsDelay = 20.seconds,
         )
 
         val result = Edit(files, intelligence, WriteCalls(), validationTimeout = 15.seconds)(Replace(path, "Greeter/greet", "fun greet() = 1"))

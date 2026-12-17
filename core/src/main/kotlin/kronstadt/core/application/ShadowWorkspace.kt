@@ -273,23 +273,25 @@ internal class ShadowWorkspace(
 
     /**
      * Errors the Edit introduced, across every touched file: each file's base diagnostics against its current text's,
-     * preferring those on its edited lines. A file's diagnostics depend on the other files' text, so every base is pulled
-     * at the base Edit State, and every current one at the current one. [inBase]
-     * rewrites a base diagnostic's message as it would read after the Edit (e.g. with a renamed Symbol's new name), so a
-     * message that merely quotes the change isn't taken for a new error. Diagnostics the build never reports (see
-     * [Validation.isSpurious]) are left out of both. All diagnostics share one [validationTimeout].
+     * preferring those on its edited lines. A file's diagnostics depend on the other files' text, so every current one is
+     * pulled at the current Edit State, then every base one at the base Edit State. Validation compares only the errors and
+     * warnings a file has now, so only a file with one of them now has its base pulled (#231): any other file, and a created
+     * one, which had nothing before the Edit, gets no base diagnostics, and when no file has one the base is never switched
+     * to. [inBase] rewrites a base diagnostic's message as it would read after the Edit (e.g. with a renamed Symbol's new
+     * name), so a message that merely quotes the change isn't taken for a new error. Diagnostics the build never reports
+     * (see [Validation.isSpurious]) are left out of both. All diagnostics share one [validationTimeout].
      */
     private suspend fun validate(inBase: (String) -> String): Validated {
         val edited = touched.filterValues { it.isChanged }.entries.toList()
         val pulled = withTimeoutOrNull(validationTimeout) {
-            // A created file had no errors before the Edit.
-            val before = states.atBase { diagnostics(edited.map { (file, it) -> file to it.base }) }.mapIndexed { i, diagnostics ->
-                val (file, it) = edited[i]
-                if (it.isCreated) emptyList() else Validation.withoutSpurious(file, diagnostics).map { d -> d.copy(message = inBase(d.message)) }
-            }
             val after = states.atCurrent { diagnostics(edited.map { (file, it) -> file to it.current }) }
                 .mapIndexed { i, diagnostics -> Validation.withoutSpurious(edited[i].key, diagnostics) }
             val analysed = edited.map { (file, it) -> analysedAs(file, it.current) }
+            val needingBase = edited.indices.filter { i -> !edited[i].value.isCreated && after[i].any { it.severity in COMPARED_SEVERITIES } }
+            val pulledAtBase = needingBase.zip(states.atBase { diagnostics(needingBase.map { i -> edited[i].key to edited[i].value.base }) }).toMap()
+            val before = edited.indices.map { i ->
+                Validation.withoutSpurious(edited[i].key, pulledAtBase[i].orEmpty()).map { d -> d.copy(message = inBase(d.message)) }
+            }
             Triple(before, analysed, after)
         } ?: return Validated.Failed(ValidationFailure.TimedOut)
         val (before, analysed, after) = pulled
@@ -388,6 +390,9 @@ internal class ShadowWorkspace(
         private const val MAX_WARNINGS = 5
         private const val CHANGED_ON_DISK = "changed on disk since read"
         private const val TARGET_EXISTS = "its new path already exists"
+
+        /** The severities Validation compares: a file with neither now needs no base diagnostics. */
+        private val COMPARED_SEVERITIES = setOf(Severity.ERROR, Severity.WARNING)
 
         /**
          * Opens the tool call's session (see [CodeIntelligence.session]) and runs [block] on a Shadow Workspace over it, so

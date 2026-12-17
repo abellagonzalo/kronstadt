@@ -155,6 +155,70 @@ class ShadowWorkspaceTest {
     }
 
     @Test
+    fun `a file with no error and no warning after the Edit has no diagnostics pulled at its base`() {
+        val files = FakeFileStore(root, mapOf(a to source, b to other))
+        val intelligence = twoFiles()
+
+        shadow(files, intelligence) {
+            editBoth()
+
+            assertIs<ShadowWorkspace.Finished.Written>(finished())
+        }
+        val current = mapOf(root.resolve(a) to aEdited, root.resolve(b) to otherEdited)
+        assertEquals(listOf(root.resolve(a) to current, root.resolve(b) to current), intelligence.diagnosedWith)
+    }
+
+    @Test
+    fun `a file with an error now has its base diagnostics pulled with every edited file at its base, even one not pulled there`() {
+        val files = FakeFileStore(root, mapOf(a to source, b to other))
+        val intelligence = twoFiles(mapOf(aEdited to listOf(error(2, "Type mismatch"))))
+
+        shadow(files, intelligence) {
+            editBoth()
+
+            val rejected = assertIs<ShadowWorkspace.Finished.Rejected>(finished()).failure
+            assertEquals(listOf(a to 3), rejected.newErrors.map { it.file to it.line })
+        }
+        val current = mapOf(root.resolve(a) to aEdited, root.resolve(b) to otherEdited)
+        val base = mapOf(root.resolve(a) to source, root.resolve(b) to other)
+        assertEquals(listOf(root.resolve(a) to current, root.resolve(b) to current, root.resolve(a) to base), intelligence.diagnosedWith)
+    }
+
+    @Test
+    fun `a created file has no diagnostics pulled at its base, even with an error now`() {
+        val created = "src/C.kt"
+        val text = "package c\n\nval x: Int = \"x\"\n"
+        val files = FakeFileStore(root, mapOf(a to source))
+        val intelligence = FakeCodeIntelligence(diagnosticsByText = mapOf(text to listOf(error(2, "Type mismatch"))))
+
+        shadow(files, intelligence) {
+            create(root.resolve(created), text.lines())
+
+            val rejected = assertIs<ShadowWorkspace.Finished.Rejected>(finished()).failure
+            assertEquals(listOf(created to 3), rejected.newErrors.map { it.file to it.line })
+        }
+        assertEquals(listOf(root.resolve(created) to mapOf(root.resolve(created) to text)), intelligence.diagnosedWith)
+    }
+
+    @Test
+    fun `the current and the base pulls share one validation timeout`() {
+        val files = FakeFileStore(root, mapOf(a to source, b to other))
+        // Each pull alone fits in the 15 s; a's current pull and its base pull together don't.
+        val intelligence = FakeCodeIntelligence(
+            symbolsByText = mapOf(source to sourceSymbols, aEdited to listOf(function(aEdited, "one", 2), function(aEdited, "four", 4))),
+            diagnosticsByText = mapOf(aEdited to listOf(error(2, "Type mismatch"))),
+            diagnosticsDelay = 10.seconds,
+        )
+
+        shadow(files, intelligence) {
+            replace(a, "one", "fun one(): Int = \"1\"")
+
+            assertEquals(ShadowWorkspace.Finished.TimedOut, finished())
+        }
+        assertEquals(emptyList(), files.written)
+    }
+
+    @Test
     fun `Write-back writes every touched file, then tells the code intelligence each is saved`() {
         val files = FakeFileStore(root, mapOf(a to source, b to other))
         val intelligence = twoFiles()
