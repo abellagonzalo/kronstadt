@@ -4,6 +4,9 @@ build/
 .idea/
 *.iml
 .kronstadt/
-.claude/
+/.claude/worktrees/
+/.claude/settings.local.json
 .java-version
 .out-of-scope/
+/.rail/state/
+/.rail/worktrees/

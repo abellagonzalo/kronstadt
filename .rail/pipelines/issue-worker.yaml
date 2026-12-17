@@ -1,0 +1,380 @@
+# rail issue-worker for kronstadt, adapted from rail's reference pipeline
+# (abellagonzalo/rail, pipelines/issue-worker.yaml), with its helpers copied
+# into .rail/scripts/. See .rail/scripts/README.md.
+#
+# Works every open issue labelled ready-for-agent, oldest first, up to 10 per run,
+# stopping before an issue once the Claude 5-hour session or weekly usage limit
+# is nearly used up: a worktree on branch rail/issue-<n> with its own Kronstadt
+# installed (the agents edit .kt files through it, per CLAUDE.md), a check_issue
+# session that stops the issue for a human if it is not ready, an implement
+# session resumed from it, then a PR from the same session with GitHub
+# auto-merge (squash) turned on. The loop waits for that PR to merge before the
+# next issue, so overlapping issues do not produce conflicting PRs; then the
+# same session proposes follow-up issues, filed for triage. At the end of every
+# run, the local main branch is fast-forwarded to origin/main, and one line
+# naming each issue handled and its outcome is appended to
+# .rail/state/notifications.log.
+#
+# Run from the repo root:
+#   rail run .rail/pipelines/issue-worker.yaml --state-dir .rail/state
+#
+# Every templated value reaches the shell through `env`, never pasted into `run`.
+version: 1
+name: issue-worker
+default_agent: claude
+
+inputs:
+  repo:
+    default: "abellagonzalo/kronstadt"
+  label:
+    default: "ready-for-agent"
+  queue_file:
+    default: ".rail/state/queue.json"
+  worktree_root:
+    default: ".rail/worktrees"
+  outcomes_file:
+    default: ".rail/state/outcomes.log"
+  session_limit_pct:
+    default: "90"
+  weekly_limit_pct:
+    default: "95"
+  merge_wait_seconds:
+    default: "1800"
+
+agents:
+  claude:
+    # --mcp-config=.mcp.json resolves against the stage's cwd, the worktree, so
+    # the agents use that worktree's own Kronstadt (create-worktree installs it);
+    # --strict-mcp-config keeps every other MCP server out.
+    cmd: [claude, -p, --output-format=json, "--json-schema={{schema}}", --permission-mode=bypassPermissions, --max-turns=300, --mcp-config=.mcp.json, --strict-mcp-config]
+    resume_cmd: [claude, -p, --output-format=json, "--json-schema={{schema}}", --permission-mode=bypassPermissions, --max-turns=300, --mcp-config=.mcp.json, --strict-mcp-config, "--resume={{session_id}}"]
+    prompt_via: stdin
+    extract_path: .structured_output
+    session_id_path: .session_id
+    error_if: '.is_error or .subtype != "success"'
+    error_message_path: .result
+    exhausted_patterns: ["You've hit your .* limit", "Credit balance is too low"]
+    fatal_patterns: ["Not logged in", "Invalid API key", "Login expired", "Your Claude session has expired", "API Error: 401"]
+    max_repair_retries: 1
+
+stages:
+  - id: setup
+    type: deterministic
+    env:
+      REPO: "${{ inputs.repo }}"
+      LABEL: "${{ inputs.label }}"
+      QUEUE: "${{ inputs.queue_file }}"
+      ROOT: "${{ inputs.worktree_root }}"
+      OUTCOMES: "${{ inputs.outcomes_file }}"
+    run: mkdir -p "$(dirname "$OUTCOMES")" && true >"$OUTCOMES" && mkdir -p "$ROOT" && ./.rail/scripts/build-queue "$REPO" "$LABEL" "$QUEUE"
+
+  - id: process_queue
+    type: loop
+    max_iterations: 10
+    stages:
+      - id: pick_issue
+        type: deterministic
+        env:
+          QUEUE: "${{ inputs.queue_file }}"
+        run: ./.rail/scripts/pick-next-issue "$QUEUE"
+        parse_json: always
+
+      - id: stop_if_empty
+        type: control
+        if: "!stages.pick_issue.output.found"
+        action: break
+        message: "Queue empty"
+
+      - id: check_limits
+        type: deterministic
+        env:
+          SESSION: "${{ inputs.session_limit_pct }}"
+          WEEKLY: "${{ inputs.weekly_limit_pct }}"
+        run: ./.rail/scripts/check-limits "$SESSION" "$WEEKLY"
+        parse_json: always
+
+      - id: stop_on_limits
+        type: control
+        if: "!stages.check_limits.output.ok"
+        action: break
+        message: "${{ stages.check_limits.output.reason }}"
+
+      - id: create_worktree
+        type: deterministic
+        timeout: 20m
+        env:
+          ROOT: "${{ inputs.worktree_root }}"
+          N: "${{ stages.pick_issue.output.number }}"
+        run: ./.rail/scripts/create-worktree "$ROOT" "$N"
+        parse_json: always
+
+      - id: check_issue
+        type: agent
+        cwd: "${{ stages.create_worktree.output.path }}"
+        timeout: 15m
+        prompt: |
+          Check that issue #${{ stages.pick_issue.output.number }} of ${{ inputs.repo }} ("${{ stages.pick_issue.output.title }}") is ready to implement. You will implement it next, in this same session.
+
+          Your working directory is a fresh git worktree on branch rail/issue-${{ stages.pick_issue.output.number }}, cut from origin/main, with its own Kronstadt installed and connected as an MCP server.
+          Read the issue and its comments with `gh api repos/${{ inputs.repo }}/issues/${{ stages.pick_issue.output.number }}` and `.../comments`. Read CLAUDE.md and the docs it points to (GLOSSARY.md, docs/adr/, README.md), and the code the issue is about, reading Kotlin through the Kronstadt tools as CLAUDE.md says.
+          This check is read-only: do not edit files, commit, or create, edit or comment on anything on GitHub.
+
+          The issue is not ready if any of these holds:
+          1. Open questions: it leaves a choice only the maintainer can make (unresolved options, "TBD", a comment thread ending in an unanswered question).
+          2. Stale: it names files, symbols, ADRs or glossary terms that no longer exist on main, or that changed so the request no longer makes sense.
+          3. Already done: main already does what it asks.
+          4. Superseded or duplicate: another issue or a merged pull request covers it, or a later comment changes its scope.
+          5. Blocked: it says it is blocked by an issue that is still open.
+          6. Already in flight: an open pull request or a remote branch rail/issue-${{ stages.pick_issue.output.number }} already exists for it (`gh api 'repos/${{ inputs.repo }}/pulls?state=open&head=abellagonzalo:rail/issue-${{ stages.pick_issue.output.number }}'`, `git ls-remote origin rail/issue-${{ stages.pick_issue.output.number }}`).
+          Age alone does not make an issue stale. Do not stop on choices you can reasonably make yourself while implementing.
+
+          Reply "completed" with output set to {"summary": "<one or two sentences on what you checked>"} if it is ready.
+          Reply "needs-human" with "message" naming the check that failed and why (e.g. "already done: #57 added this to GLOSSARY.md") if it is not.
+          Reply "error" with the reason in "message" if you cannot run the check.
+        output_schema:
+          type: object
+          properties:
+            summary: { type: string }
+          required: [summary]
+
+      - id: implement
+        type: agent
+        cwd: "${{ stages.create_worktree.output.path }}"
+        timeout: 90m
+        resume_session: "${{ stages.check_issue.session_id }}"
+        prompt: |
+          /mattpocock-skills:implement issue #${{ stages.pick_issue.output.number }} of ${{ inputs.repo }}: ${{ stages.pick_issue.output.title }}
+
+          You have already read the issue, its comments and the docs in this session, and checked that it is ready. You may now edit and commit in this worktree. Follow CLAUDE.md and the docs it points to: every change to a .kt file goes through the Kronstadt tools.
+          No one is watching this session: do not stop to ask or agree on anything; choose the seams yourself, and use the needs-human reply below only for a decision only the maintainer can make that came up during the work.
+          For the review step, use the `mattpocock-skills:code-review` skill against origin/main, not the built-in code-review.
+          Before committing, make sure `./gradlew build` passes. If the change touches lsp/ or how the server talks to kotlin-lsp, also make sure `./gradlew :lsp:contractTest` and `./gradlew :server:contractTest` pass. Do not push and do not open a pull request.
+
+          Reply "completed" with output set to {"summary": "<what changed, in a few sentences>"}.
+          Reply "needs-human" with the question in "message" if the work hits a decision only the maintainer can make.
+          Reply "error" with the reason in "message" if you cannot make it work.
+        output_schema:
+          type: object
+          properties:
+            summary: { type: string }
+          required: [summary]
+
+      - id: open_pr
+        type: agent
+        cwd: "${{ stages.create_worktree.output.path }}"
+        timeout: 10m
+        resume_session: "${{ stages.implement.session_id }}"
+        prompt: |
+          Open a pull request for branch rail/issue-${{ stages.pick_issue.output.number }}.
+
+          1. Push it: `git push -u origin rail/issue-${{ stages.pick_issue.output.number }}`.
+          2. Create the pull request against main with the REST API: `gh api repos/${{ inputs.repo }}/pulls -f title=... -f head=rail/issue-${{ stages.pick_issue.output.number }} -f base=main -F body=@<file>`. Write the body to a file first. It explains what changed and how it was tested, and ends with the line `Closes #${{ stages.pick_issue.output.number }}`.
+
+          Reply "completed" with output set to {"pr_url": "<the pull request's html_url>"}.
+        output_schema:
+          type: object
+          properties:
+            pr_url: { type: string }
+          required: [pr_url]
+
+      - id: record_pr_opened
+        type: deterministic
+        env:
+          OUTCOMES: "${{ inputs.outcomes_file }}"
+          OUTCOME: "#${{ stages.pick_issue.output.number }} → ${{ stages.open_pr.output.pr_url }}"
+        run: ./.rail/scripts/record-outcome "$OUTCOMES" "$OUTCOME"
+
+      - id: mark_in_review
+        type: deterministic
+        env:
+          REPO: "${{ inputs.repo }}"
+          N: "${{ stages.pick_issue.output.number }}"
+          TEXT: "rail opened ${{ stages.open_pr.output.pr_url }}"
+        run: ./.rail/scripts/comment-issue "$REPO" "$N" "$TEXT" && ./.rail/scripts/relabel-issue "$REPO" "$N"
+
+      - id: auto_merge
+        type: deterministic
+        env:
+          REPO: "${{ inputs.repo }}"
+          PR_URL: "${{ stages.open_pr.output.pr_url }}"
+        run: ./.rail/scripts/auto-merge "$REPO" "$PR_URL"
+        parse_json: always
+
+      # Wait for the PR to merge before the next issue is cut from origin/main.
+      # Never fails; a PR still open (or closed) after the wait is recorded and
+      # the loop goes on.
+      - id: wait_for_merge
+        type: deterministic
+        timeout: 35m
+        env:
+          REPO: "${{ inputs.repo }}"
+          PR_URL: "${{ stages.open_pr.output.pr_url }}"
+          WAIT: "${{ inputs.merge_wait_seconds }}"
+        run: ./.rail/scripts/wait-for-merge "$REPO" "$PR_URL" "$WAIT"
+        parse_json: always
+
+      - id: record_not_merged
+        type: deterministic
+        if: "!stages.wait_for_merge.output.merged"
+        env:
+          OUTCOMES: "${{ inputs.outcomes_file }}"
+          OUTCOME: "#${{ stages.pick_issue.output.number }} not merged (${{ stages.wait_for_merge.output.state }})"
+        run: ./.rail/scripts/record-outcome "$OUTCOMES" "$OUTCOME"
+
+      - id: find_followups
+        type: agent
+        cwd: "${{ stages.create_worktree.output.path }}"
+        timeout: 10m
+        resume_session: "${{ stages.implement.session_id }}"
+        prompt: |
+          The pull request is open. Before this session ends, list what you noticed while working issue #${{ stages.pick_issue.output.number }} but deliberately left out of the PR, so it can be filed as new issues for triage.
+
+          What counts: concrete findings that are out of the issue's scope and not fixed in the PR, such as code-review findings you did not fix, bugs or smells outside the issue's scope, missing tests or docs elsewhere, and doubts about decisions you made alone. Anything fixed in the PR does not count, and neither do vague "could be nicer" remarks. Finding nothing is a normal result: reply with an empty list.
+
+          Before proposing an item, search the open issues of ${{ inputs.repo }} (read-only, e.g. `gh api 'search/issues?q=repo:${{ inputs.repo }}+is:issue+is:open+<keywords>'`) and leave out anything already tracked. Do not create, edit or comment on any issue yourself. Propose at most 3.
+
+          Each item has a short title and a body that stands on its own for someone who has not seen this session: what you saw, where (file and line), and why it matters.
+
+          Reply "completed" with output set to {"followups": [{"title": "...", "body": "..."}]}.
+        output_schema:
+          type: object
+          properties:
+            followups:
+              type: array
+              items:
+                type: object
+                properties:
+                  title: { type: string }
+                  body: { type: string }
+                required: [title, body]
+          required: [followups]
+
+      - id: file_followups
+        type: deterministic
+        env:
+          REPO: "${{ inputs.repo }}"
+          N: "${{ stages.pick_issue.output.number }}"
+          PR_URL: "${{ stages.open_pr.output.pr_url }}"
+          FOLLOWUPS: "${{ stages.find_followups.output.followups }}"
+        run: ./.rail/scripts/file-followups "$REPO" "$N" "$PR_URL" "$FOLLOWUPS"
+
+    on_needs_human:
+      then: next_iteration
+      stages:
+        - id: record_needs_human
+          type: deterministic
+          if: '"pick_issue" in stages && trigger.stage_id != "find_followups"'
+          env:
+            OUTCOMES: "${{ inputs.outcomes_file }}"
+            OUTCOME: "#${{ stages.pick_issue.output.number }} needs-info"
+          run: ./.rail/scripts/record-outcome "$OUTCOMES" "$OUTCOME"
+        - id: comment_needs_human
+          type: deterministic
+          if: '"pick_issue" in stages && trigger.stage_id != "find_followups"'
+          env:
+            REPO: "${{ inputs.repo }}"
+            N: "${{ stages.pick_issue.output.number }}"
+            TEXT: "rail needs a human on ${{ trigger.stage_id }}: ${{ trigger.message }}"
+          run: ./.rail/scripts/comment-issue "$REPO" "$N" "$TEXT" needs-info
+        - id: comment_followups_needs_human
+          type: deterministic
+          if: '"pick_issue" in stages && trigger.stage_id == "find_followups"'
+          env:
+            REPO: "${{ inputs.repo }}"
+            N: "${{ stages.pick_issue.output.number }}"
+            TEXT: "rail couldn't file follow-ups: ${{ trigger.message }}"
+          run: ./.rail/scripts/comment-issue "$REPO" "$N" "$TEXT"
+
+    on_error:
+      then: next_iteration
+      stages:
+        # Stages after the PR opened (the merge wait and the follow-ups) must not
+        # relabel the issue: its PR is already out.
+        - id: record_error
+          type: deterministic
+          if: '"pick_issue" in stages && stages.pick_issue.output?.number != nil && trigger.stage_id not in ["wait_for_merge", "record_not_merged", "find_followups", "file_followups"]'
+          env:
+            OUTCOMES: "${{ inputs.outcomes_file }}"
+            # Running out of usage is the run's fault, not the issue's: the
+            # issue keeps its label and the next run picks it up.
+            OUTCOME: '#${{ stages.pick_issue.output.number }} ${{ trigger.reason == "usage_exhausted" ? "deferred (usage limit)" : "error (" + trigger.stage_id + ": " + trigger.reason + ")" }}'
+          run: ./.rail/scripts/record-outcome "$OUTCOMES" "$OUTCOME"
+        - id: comment_error
+          type: deterministic
+          if: '"pick_issue" in stages && stages.pick_issue.output?.number != nil && trigger.stage_id not in ["wait_for_merge", "record_not_merged", "find_followups", "file_followups"] && trigger.reason != "usage_exhausted"'
+          env:
+            REPO: "${{ inputs.repo }}"
+            N: "${{ stages.pick_issue.output.number }}"
+            TEXT: "rail failed on ${{ trigger.stage_id }} (${{ trigger.reason }}): ${{ trigger.message }}"
+          run: ./.rail/scripts/comment-issue "$REPO" "$N" "$TEXT" needs-triage
+        - id: record_wait_error
+          type: deterministic
+          if: '"pick_issue" in stages && trigger.stage_id in ["wait_for_merge", "record_not_merged"]'
+          env:
+            OUTCOMES: "${{ inputs.outcomes_file }}"
+            OUTCOME: "#${{ stages.pick_issue.output.number }} merge wait failed (${{ trigger.reason }})"
+          run: ./.rail/scripts/record-outcome "$OUTCOMES" "$OUTCOME"
+        - id: comment_followups_error
+          type: deterministic
+          if: '"pick_issue" in stages && trigger.stage_id in ["find_followups", "file_followups"] && trigger.reason != "usage_exhausted"'
+          env:
+            REPO: "${{ inputs.repo }}"
+            N: "${{ stages.pick_issue.output.number }}"
+            TEXT: "rail couldn't file follow-ups: ${{ trigger.message }}"
+          run: ./.rail/scripts/comment-issue "$REPO" "$N" "$TEXT"
+        - id: stop_on_usage
+          type: control
+          # Only agent stages run out of usage, and they all follow pick_issue.
+          if: 'trigger.reason == "usage_exhausted" && "pick_issue" in stages'
+          action: break
+          message: "Stopped: usage exhausted on #${{ stages.pick_issue.output.number }} (${{ trigger.message }})"
+        - id: stop_on_systemic
+          type: control
+          if: 'trigger.reason in ["fatal_pattern", "cli_error"] || trigger.stage_id in ["pick_issue", "create_worktree"]'
+          action: abort
+          message: "Cannot continue: ${{ trigger.stage_id }} failed: ${{ trigger.message }}"
+
+    finally:
+      stages:
+        - id: remove_worktree
+          type: deterministic
+          if: '"create_worktree" in stages && stages.create_worktree.status == "completed"'
+          env:
+            WT: "${{ stages.create_worktree.output.path }}"
+          run: ./.rail/scripts/remove-worktree "$WT"
+
+  - id: cap_reached
+    type: control
+    if: 'stages.process_queue.output.exit == "max_iterations"'
+    action: abort
+    message: "Queue not drained after 10 iterations"
+
+on_error:
+  stages:
+    - id: notify_failure
+      type: deterministic
+      env:
+        TEXT: "issue-worker failed: ${{ trigger.stage_id }} (${{ trigger.reason }}) ${{ trigger.message }}"
+      run: ./.rail/scripts/notify "$TEXT"
+
+finally:
+  stages:
+    - id: prune_merged_branches
+      type: deterministic
+      env:
+        REPO: "${{ inputs.repo }}"
+      run: ./.rail/scripts/prune-merged-branches "$REPO"
+    - id: update_main
+      type: deterministic
+      run: ./.rail/scripts/update-main
+    - id: summary
+      type: deterministic
+      env:
+        OUTCOMES: "${{ inputs.outcomes_file }}"
+        STATUS: "${{ run.status }}"
+        # A usage stop completes the run, so it has no run message: put the
+        # loop's break message, its reason, first on the line instead. Any
+        # other break is stop_if_empty's "Queue empty".
+        MESSAGE: '${{ "process_queue" in stages ? (stages.process_queue.output.exit == "break" && stages.process_queue.message != "Queue empty" ? stages.process_queue.message : run.message) : run.message }}'
+        LABEL: "${{ inputs.label }}"
+      run: ./.rail/scripts/notify "$(./.rail/scripts/summarize-outcomes "$OUTCOMES" "$STATUS" "$MESSAGE" "$LABEL")"

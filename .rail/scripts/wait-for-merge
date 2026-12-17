@@ -1,0 +1,25 @@
+#!/bin/sh
+# wait-for-merge <repo> <pr_url> <timeout_seconds>
+# Polls the pull request at <pr_url> every 30s until it merges, closes or
+# <timeout_seconds> pass, and prints {"merged": <bool>, "state": "<state>"},
+# state being merged, closed, open (timed out) or unknown (it could not ask).
+# Never fails: the PR is already open, so a slow or red check is recorded as an
+# outcome, not as an error that would relabel the issue.
+set -u
+repo=$1 pr_url=$2 timeout=$3
+n=${pr_url##*/}
+deadline=$(( $(date +%s) + timeout ))
+state=unknown
+while :; do
+  if reply=$(gh api "repos/$repo/pulls/$n" --jq '[.merged, .state] | @tsv' 2>/dev/null); then
+    merged=${reply%%	*}
+    if [ "$merged" = true ]; then state=merged; break; fi
+    state=${reply##*	}
+    [ "$state" = closed ] && break
+  else
+    echo "wait-for-merge: cannot read $pr_url" >&2
+  fi
+  [ "$(date +%s)" -ge "$deadline" ] && break
+  sleep 30
+done
+jq -cn --arg state "$state" '{merged: ($state == "merged"), state: $state}'
