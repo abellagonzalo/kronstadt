@@ -26,8 +26,8 @@ committed; `.rail/state/` (run records, queue, outcomes, notifications log) and
    - `check_issue` (read-only agent session) replies needs-human if the issue
      is not ready: open questions, stale, already done, superseded, blocked, or
      already in flight.
-   - `implement`, resumed from it, runs `/implement`, reviews with the
-     `code-review` skill against `origin/main`, and commits once
+   - `implement`, resumed from it, runs `/mattpocock-skills:implement`, reviews with the
+     `mattpocock-skills:code-review` skill against `origin/main`, and commits once
      `./gradlew build` passes (plus the contract tests when the change touches
      `lsp/` or the server's kotlin-lsp wiring).
    - `open_pr` pushes and opens a PR (`Closes #<n>`); the issue gets a comment

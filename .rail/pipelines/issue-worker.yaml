@@ -143,11 +143,11 @@ stages:
         timeout: 90m
         resume_session: "${{ stages.check_issue.session_id }}"
         prompt: |
-          /implement issue #${{ stages.pick_issue.output.number }} of ${{ inputs.repo }}: ${{ stages.pick_issue.output.title }}
+          /mattpocock-skills:implement issue #${{ stages.pick_issue.output.number }} of ${{ inputs.repo }}: ${{ stages.pick_issue.output.title }}
 
           You have already read the issue, its comments and the docs in this session, and checked that it is ready. You may now edit and commit in this worktree. Follow CLAUDE.md and the docs it points to: every change to a .kt file goes through the Kronstadt tools.
           No one is watching this session: do not stop to ask or agree on anything; choose the seams yourself, and use the needs-human reply below only for a decision only the maintainer can make that came up during the work.
-          For the review step, use the `code-review` skill against origin/main.
+          For the review step, use the `mattpocock-skills:code-review` skill against origin/main, not the built-in code-review.
           Before committing, make sure `./gradlew build` passes. If the change touches lsp/ or how the server talks to kotlin-lsp, also make sure `./gradlew :lsp:contractTest` and `./gradlew :server:contractTest` pass. Do not push and do not open a pull request.
 
           Reply "completed" with output set to {"summary": "<what changed, in a few sentences>"}.
