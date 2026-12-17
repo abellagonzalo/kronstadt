@@ -71,8 +71,9 @@ a limit hit mid-stage defers the issue and ends the loop.
 ## Index caches
 
 Each worktree gets its own kotlin-lsp index under
-`~/Library/Caches/kronstadt/index/` (about 1.2 GB), which nothing prunes yet.
-Worktree paths repeat per issue number, but each new issue adds one.
+`~/Library/Caches/kronstadt/index/` (about 1.2 GB). Once `remove-worktree` has
+removed the worktree, the next Kronstadt to start deletes its index
+(`IndexDirectories.prune`), so rail's indexes do not pile up.
 
 ## Running it
 
