@@ -131,7 +131,7 @@ class EditAmendTest {
         edit(listOf(useDuration))
         val slow = Edit(
             files,
-            FakeCodeIntelligence(symbolsByText = mapOf(fixed to listOf(function("greet", 4, 27)), broken to listOf(function("greet", 2, 27))), diagnosticsDelay = 10.seconds),
+            FakeCodeIntelligence(symbolsByText = mapOf(fixed to listOf(function("greet", 4, 27)), broken to listOf(function("greet", 2, 27))), diagnosticsDelay = 20.seconds),
             validationTimeout = 15.seconds,
             writeCalls = calls,
         )
