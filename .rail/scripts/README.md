@@ -30,16 +30,21 @@ committed; `.rail/state/` (run records, queue, outcomes, notifications log) and
      `mattpocock-skills:code-review` skill against `origin/main`, and commits once
      `./gradlew build` passes (plus the contract tests when the change touches
      `lsp/` or the server's kotlin-lsp wiring).
-   - `open_pr` pushes and opens a PR (`Closes #<n>`); the issue gets a comment
-     linking it and loses `ready-for-agent`; `auto-merge` turns on GitHub
-     auto-merge (squash).
+   - `open_pr` pushes and opens a PR (`Closes #<n>`) whose body lists the
+     session's `Decisions to check` and what it `Noticed, not fixed`; the
+     issue gets a comment linking it and loses `ready-for-agent`;
+     `auto-merge` turns on GitHub auto-merge (squash).
    - `wait-for-merge` polls the PR until it merges, up to
      `merge_wait_seconds` (default 30 minutes), so the next issue is cut from a
      `main` that has it: many queued issues touch the same code. It never
      fails; a PR still open or closed after the wait is recorded as
      `#<n> not merged (<state>)` and the loop goes on.
-   - `find_followups`, resumed from the same session, proposes up to 3
-     follow-ups; `file-followups` files each as a `needs-triage` issue.
+   - `find_followups`, resumed from the same session, picks at most one item
+     from the PR body's `Noticed, not fixed` list, and usually none: only a
+     defect outside the PR's diff (wrong behaviour, or docs contradicting the
+     code) that no open issue tracks yet; related defects may share the one
+     issue. `file-followups` files it as a `needs-triage` issue and adds a
+     line naming it to the PR body.
    - The worktree is always removed; the branch stays until the PR merges.
 3. needs-human: the question is posted on the issue, relabelled `needs-info`.
 4. error: the failure is posted on the issue, relabelled `needs-triage`; a fatal
