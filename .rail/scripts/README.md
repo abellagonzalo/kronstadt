@@ -49,8 +49,9 @@ committed; `.rail/state/` (run records, queue, outcomes, notifications log) and
 3. needs-human: the question is posted on the issue, relabelled `needs-info`.
 4. error: the failure is posted on the issue, relabelled `needs-triage`; a fatal
    pattern, a CLI error or a failing `pick_issue`/`create_worktree` aborts the
-   run. Running out of usage mid-stage defers the issue (it keeps its label) and
-   stops the loop. Errors after the PR opened (merge wait, follow-ups) leave the
+   run. Running out of usage mid-stage, or a fatal pattern (not logged in, or
+   bypass mode refused as root), defers the issue instead (it keeps its label,
+   and nothing is posted); running out of usage then stops the loop. Errors after the PR opened (merge wait, follow-ups) leave the
    label alone.
 5. At the end of every run: `prune-merged-branches` deletes local
    `rail/issue-<n>` branches whose PR merged; `update-main` fast-forwards the
@@ -96,6 +97,8 @@ rail status <run_id> --state-dir .rail/state
 the run is a harmless smoke test (empty queue, exit 0).
 
 The agents run with `--permission-mode=bypassPermissions`: run this only where
-unattended edits, pushes and GitHub writes are acceptable.
+unattended edits, pushes and GitHub writes are acceptable. Claude Code refuses
+that mode as root unless `IS_SANDBOX=1` is set: on a sandbox box that runs as
+root, start the run with `IS_SANDBOX=1 rail run ...`.
 
 Exit codes: 0 queue drained, 1 aborted or failed, 3 needs-human, 130 interrupted.

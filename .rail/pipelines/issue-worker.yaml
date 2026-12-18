@@ -55,7 +55,10 @@ agents:
     error_if: '.is_error or .subtype != "success"'
     error_message_path: .result
     exhausted_patterns: ["You've hit your .* limit", "Credit balance is too low"]
-    fatal_patterns: ["Not logged in", "Invalid API key", "Login expired", "Your Claude session has expired", "API Error: 401"]
+    # Every issue would fail the same way, so a match aborts the run, and the
+    # issue keeps its label. Running as root needs IS_SANDBOX=1 for
+    # --permission-mode=bypassPermissions.
+    fatal_patterns: ["Not logged in", "Invalid API key", "Login expired", "Your Claude session has expired", "API Error: 401", "cannot be used with root/sudo privileges"]
     max_repair_retries: 1
 
 stages:
@@ -298,13 +301,13 @@ stages:
           if: '"pick_issue" in stages && stages.pick_issue.output?.number != nil && trigger.stage_id not in ["wait_for_merge", "record_not_merged", "find_followups", "file_followups"]'
           env:
             OUTCOMES: "${{ inputs.outcomes_file }}"
-            # Running out of usage is the run's fault, not the issue's: the
-            # issue keeps its label and the next run picks it up.
-            OUTCOME: '#${{ stages.pick_issue.output.number }} ${{ trigger.reason == "usage_exhausted" ? "deferred (usage limit)" : "error (" + trigger.stage_id + ": " + trigger.reason + ")" }}'
+            # Running out of usage or a fatal pattern is the run's fault, not
+            # the issue's: the issue keeps its label and the next run picks it up.
+            OUTCOME: '#${{ stages.pick_issue.output.number }} ${{ trigger.reason == "usage_exhausted" ? "deferred (usage limit)" : trigger.reason == "fatal_pattern" ? "deferred (" + trigger.stage_id + ": " + trigger.message + ")" : "error (" + trigger.stage_id + ": " + trigger.reason + ")" }}'
           run: ./.rail/scripts/record-outcome "$OUTCOMES" "$OUTCOME"
         - id: comment_error
           type: deterministic
-          if: '"pick_issue" in stages && stages.pick_issue.output?.number != nil && trigger.stage_id not in ["wait_for_merge", "record_not_merged", "find_followups", "file_followups"] && trigger.reason != "usage_exhausted"'
+          if: '"pick_issue" in stages && stages.pick_issue.output?.number != nil && trigger.stage_id not in ["wait_for_merge", "record_not_merged", "find_followups", "file_followups"] && trigger.reason not in ["usage_exhausted", "fatal_pattern"]'
           env:
             REPO: "${{ inputs.repo }}"
             N: "${{ stages.pick_issue.output.number }}"
